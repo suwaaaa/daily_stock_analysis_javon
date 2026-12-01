@@ -6,8 +6,14 @@
     }
   },
   "schedules": {
-    "daily-stock-analysis": {
-      "schedule": "30 14 * * *",
+    "daily-analysis-morning": {
+      "schedule": "45 9 * * 1-5",
+      "timezone": "Asia/Shanghai",
+      "path": "/api/cron/daily-analysis",
+      "requestMethod": "POST"
+    },
+    "daily-analysis-afternoon": {
+      "schedule": "30 14 * * 1-5",
       "timezone": "Asia/Shanghai",
       "path": "/api/cron/daily-analysis",
       "requestMethod": "POST"
