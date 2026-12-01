@@ -21,8 +21,8 @@ yfinance>=0.2.0             # Priority 4: Yahoo Finance (Fallback)
 # Longbridge 4.x Linux wheels currently require manylinux_2_39; Docker uses bookworm/glibc 2.36.
 # Priority 5: Docker/Linux fallback SDK.
 longbridge==0.2.74; platform_system == "Linux" and python_version < "3.12"
-# Priority 5: Longbridge OpenAPI SDK with OAuth support.
-longbridge>=4.0.5,<5; platform_system != "Linux" or python_version >= "3.12"
+# Priority 5: Longbridge OpenAPI SDK with OAuth support (requires manylinux_2_39 on Linux, incompatible with Vercel manylinux_2_34).
+longbridge>=4.0.5,<5; platform_system != "Linux"
 tickflow>=0.1.24           # TickFlow official SDK; 0.1.24 verified for klines/get batch quotes/universes
 futu-api==10.8.6808        # Futu OpenAPI SDK for read-only --portfolio futu holdings import
 # The screening engine is maintained in src/services/screening.
