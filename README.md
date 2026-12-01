@@ -193,6 +193,67 @@ python main.py --serve-only
 
 > Docker 部署、定时任务、云服务器访问请参考 [完整指南](docs/full-guide.md)；桌面客户端打包请参考 [桌面端打包说明](docs/desktop-package.md)。
 
+#### 本地环境使用说明（Windows / PowerShell）
+
+**1. 激活虚拟环境**
+
+本目录已预配置 `.venv` 虚拟环境（Python 3.11.4）及 `.env` 配置文件。运行前请先激活虚拟环境：
+
+```powershell
+cd S:\workspace\AI\Gemini_CLI\daily_stock_analysis
+.\.venv\Scripts\Activate.ps1
+```
+
+**2. 编辑 `.env` 配置**
+
+打开根目录 `.env`（或启动 WebUI 后在网页设置中填写）：
+
+- **自选股列表（必填）**：`STOCK_LIST=600519,300750,002594`（支持 A 股、港股 `hk00700`、美股 `AAPL`、日/韩/台股 `7203.T` / `005930.KS` / `2330.TW` 及已登记指数代码）。
+- **AI 模型 Key（至少配置一项）**：支持 `GEMINI_API_KEY`、`DEEPSEEK_API_KEY`、`OPENAI_API_KEY`（+ `OPENAI_BASE_URL`）、`ANTHROPIC_API_KEY`、`MODELFLARE_KEY` 或本地 Ollama（`OLLAMA_API_BASE` + `LITELLM_MODEL`）。多渠道配置见 [.env.example](.env.example) 与 [LLM 配置指南](docs/LLM_CONFIG_GUIDE.md)。
+- **可选配置**：消息推送（`WECHAT_WEBHOOK_URL`、`FEISHU_WEBHOOK_URL`、`TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`、`DISCORD_WEBHOOK_URL`、`SLACK_BOT_TOKEN` + `SLACK_CHANNEL_ID`、`EMAIL_SENDER` + `EMAIL_PASSWORD` 等）、新闻搜索增强（`SERPAPI_API_KEYS`、`TAVILY_API_KEYS`、`BOCHA_API_KEYS`、`BRAVE_API_KEYS`、`MINIMAX_API_KEYS`、`SEARXNG_BASE_URLS`）及增强数据源（`TICKPLUS_API_KEY`、`TUSHARE_TOKEN` 等）。
+
+**3. 常用运行命令**
+
+```powershell
+# 正常运行 .env 中 STOCK_LIST 全量分析并推送
+python main.py
+
+# 只读脱敏全链路自检（配置、模型、存储与通知）
+python main.py --doctor
+
+# 仅拉取行情数据，不调用 AI
+python main.py --dry-run
+
+# 指定单次分析的股票代码（不发送推送通知）
+python main.py --stocks 600519,hk00700,AAPL --no-notify
+
+# 仅运行大盘复盘
+python main.py --market-review
+
+# 跳过交易日检查强制执行
+python main.py --force-run
+
+# 启动定时任务模式
+python main.py --schedule
+
+# 运行历史分析结果回测
+python main.py --backtest
+
+# ETF 轮动信号与规则回测（不调用 LLM）
+python main.py --etf-rotation
+```
+
+**4. 启动 Web 管理界面**
+
+```powershell
+# 仅启动 Web 服务，不立即执行分析
+python main.py --webui-only
+# 或直接运行：
+python webui.py
+```
+
+启动后访问 `http://127.0.0.1:8000`（API 文档：`http://127.0.0.1:8000/docs`），可在页面中完成配置管理、手动分析、历史报告查看、回测及 Agent 策略问股。
+
 ### 作为 Agent 插件安装
 
 本仓库提供 agent-agnostic 市场入口 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)，插件目录为 [`plugin/`](plugin/)。`stock_analyzer` 技能**驱动已部署并配置好的 DSA 检出**（或正在运行的 DSA 服务），不自带 `src/` 运行时；插件安装缓存通常只有 `plugin/`。技能正文在 `plugin/skills/stock_analyzer/SKILL.md`，根目录 `SKILL.md` 为其普通文件副本（兼容 `core.symlinks=false` / OpenClaw 等根路径导入）。仓库维护用 skill（`analyze-issue` 等）不进入插件。

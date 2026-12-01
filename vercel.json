@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app.py": {
+      "maxDuration": 300
+    }
+  },
+  "schedules": {
+    "daily-stock-analysis": {
+      "schedule": "30 14 * * *",
+      "timezone": "Asia/Shanghai",
+      "path": "/api/cron/daily-analysis",
+      "requestMethod": "POST"
+    }
+  }
+}

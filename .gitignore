@@ -91,3 +91,5 @@ static/
 /apps/dsa-desktop/node_modules/
 /node_modules/
 docs/specs/
+.vercel
+.env*
