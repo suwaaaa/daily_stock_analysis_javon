@@ -82,4 +82,8 @@ fastapi-guard>=8.1.1        # Optional security middleware (GUARD_ENABLED=true):
 # Public macroeconomic tools
 # Installed from a pinned GitHub release wheel (sha256 checked); if that release URL is
 # removed or replaced, update the URL and hash here or installs of this file will fail.
-fxmacrodata-public-client @ https://github.com/fxmacrodata/fxmacrodata-public-client/releases/download/v0.1.0/fxmacrodata_public_client-0.1.0-py3-none-any.whl#sha256=5c60ff217243ff4001f178d4fdd8c3c8ce29001ad1ea0a170ed96606f0dd07c8
+# Pinned to python_version < "3.12": Vercel builds on 3.12 and its `uv lock` step must
+# download this wheel's metadata, which currently fails because the release URL answers
+# with an HTML page instead of a zip. Only the agent macro tools import this package;
+# the daily analysis entrypoint does not. GitHub Actions pins 3.11 and keeps it.
+fxmacrodata-public-client @ https://github.com/fxmacrodata/fxmacrodata-public-client/releases/download/v0.1.0/fxmacrodata_public_client-0.1.0-py3-none-any.whl#sha256=5c60ff217243ff4001f178d4fdd8c3c8ce29001ad1ea0a170ed96606f0dd07c8 ; python_version < "3.12"
