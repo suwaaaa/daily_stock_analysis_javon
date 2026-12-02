@@ -5,18 +5,8 @@
       "maxDuration": 300
     }
   },
-  "schedules": {
-    "daily-analysis-morning": {
-      "schedule": "45 9 * * 1-5",
-      "timezone": "Asia/Shanghai",
-      "path": "/api/cron/daily-analysis",
-      "requestMethod": "POST"
-    },
-    "daily-analysis-afternoon": {
-      "schedule": "30 14 * * 1-5",
-      "timezone": "Asia/Shanghai",
-      "path": "/api/cron/daily-analysis",
-      "requestMethod": "POST"
-    }
-  }
+  "crons": [
+    { "path": "/api/cron/daily-analysis", "schedule": "45 1 * * 1-5" },
+    { "path": "/api/cron/daily-analysis", "schedule": "30 6 * * 1-5" }
+  ]
 }
