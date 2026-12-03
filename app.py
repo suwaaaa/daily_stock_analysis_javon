@@ -69,7 +69,15 @@ def _verify_cron_auth(request: Request) -> None:
 
 # ---------------------------------------------------------------- KV store
 def _kv_endpoint() -> Tuple[str, str]:
-    return _env("UPSTASH_REDIS_REST_URL").rstrip("/"), _env("UPSTASH_REDIS_REST_TOKEN")
+    """Resolve the Redis REST endpoint.
+
+    Accepts either direct Upstash variables (``UPSTASH_REDIS_REST_*``) or the
+    names injected by the Vercel Upstash/KV integration (``KV_REST_API_URL`` /
+    ``KV_REST_API_TOKEN``); both point at the same Upstash REST API.
+    """
+    url = _env("UPSTASH_REDIS_REST_URL") or _env("KV_REST_API_URL")
+    token = _env("UPSTASH_REDIS_REST_TOKEN") or _env("KV_REST_API_TOKEN")
+    return url.rstrip("/"), token
 
 
 def kv_configured() -> bool:

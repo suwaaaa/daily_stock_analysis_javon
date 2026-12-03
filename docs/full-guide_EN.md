@@ -1808,7 +1808,7 @@ python scripts/import_portfolio_screenshot.py ~/Desktop/eastmoney.png --apply
 When moving the screenshot to the computer each time is unwanted, Vercel can receive it instead:
 
 1. **Create the bot**: talk to `@BotFather` on Telegram and keep `TELEGRAM_BOT_TOKEN`.
-2. **Attach storage**: add Upstash Redis from the Vercel Marketplace (free tier) and set `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` as Vercel env vars. Serverless has no persistent disk, so holdings live there.
+2. **Attach storage**: add Upstash Redis from the Vercel Marketplace (free tier). The Vercel integration injects `KV_REST_API_URL` / `KV_REST_API_TOKEN`; the code also accepts direct `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`. Serverless has no persistent disk, so holdings live there.
 3. **Vercel env vars**: the three above plus `TELEGRAM_WEBHOOK_SECRET` (random string), `TELEGRAM_INGEST_CHAT_IDS` (allowed chats), `GITHUB_DISPATCH_TOKEN`, `GITHUB_REPOSITORY`, `CRON_SECRET`, and a vision-capable `GEMINI_API_KEY`.
 4. **Register the webhook**:
 

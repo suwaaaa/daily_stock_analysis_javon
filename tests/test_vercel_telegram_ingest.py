@@ -190,5 +190,34 @@ class DispatchWithHoldingsTest(unittest.TestCase):
         self.assertNotIn("holdings_json", captured["json"]["inputs"])
 
 
+class KVEndpointTest(unittest.TestCase):
+    def test_prefers_explicit_upstash_names(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "UPSTASH_REDIS_REST_URL": "https://a.upstash.io",
+                "UPSTASH_REDIS_REST_TOKEN": "t1",
+                "KV_REST_API_URL": "https://b.upstash.io",
+                "KV_REST_API_TOKEN": "t2",
+            },
+            clear=False,
+        ):
+            self.assertEqual(vercel_app._kv_endpoint(), ("https://a.upstash.io", "t1"))
+
+    def test_falls_back_to_vercel_integration_names(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "UPSTASH_REDIS_REST_URL": "",
+                "UPSTASH_REDIS_REST_TOKEN": "",
+                "KV_REST_API_URL": "https://b.upstash.io/",
+                "KV_REST_API_TOKEN": "t2",
+            },
+            clear=False,
+        ):
+            self.assertEqual(vercel_app._kv_endpoint(), ("https://b.upstash.io", "t2"))
+            self.assertTrue(vercel_app.kv_configured())
+
+
 if __name__ == "__main__":
     unittest.main()

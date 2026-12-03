@@ -2052,7 +2052,7 @@ python scripts/import_portfolio_screenshot.py ~/Desktop/eastmoney.png --apply
 不想每次把手机截图传到电脑时，可以让 Vercel 代收并保存：
 
 1. **建机器人**：Telegram 里找 `@BotFather` 创建 bot，拿到 `TELEGRAM_BOT_TOKEN`。
-2. **接存储**：Vercel 项目接入 Upstash Redis（Marketplace，有免费额度），把 `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` 填进 Vercel 环境变量。Vercel 没有持久磁盘，持仓只能存在这里。
+2. **接存储**：Vercel 项目接入 Upstash Redis（Marketplace，有免费额度）。Vercel 集成会自动注入 `KV_REST_API_URL` / `KV_REST_API_TOKEN`（代码同时接受直连的 `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`）。Vercel 没有持久磁盘，持仓只能存在这里。
 3. **配 Vercel 环境变量**：除上面三项外，还要 `TELEGRAM_WEBHOOK_SECRET`（随机长字符串）、`TELEGRAM_INGEST_CHAT_IDS`（只允许接收截图的会话 ID）、`GITHUB_DISPATCH_TOKEN`、`GITHUB_REPOSITORY`、`CRON_SECRET`；截图识别走 Vision 模型，所以 `GEMINI_API_KEY` 也要在 Vercel 里配一份。
 4. **注册 webhook**：
 
