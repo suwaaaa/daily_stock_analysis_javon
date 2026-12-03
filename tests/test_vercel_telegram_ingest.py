@@ -219,5 +219,22 @@ class KVEndpointTest(unittest.TestCase):
             self.assertTrue(vercel_app.kv_configured())
 
 
+class FriendlyErrorTest(unittest.TestCase):
+    def test_service_unavailable_maps_to_busy_hint(self) -> None:
+        class ServiceUnavailableError(Exception):
+            pass
+
+        message = vercel_app._friendly_ingest_error(ServiceUnavailableError("upstream"))
+        self.assertIn("503", message)
+
+    def test_timeout_maps_to_retry_hint(self) -> None:
+        message = vercel_app._friendly_ingest_error(TimeoutError("timed out"))
+        self.assertIn("超时", message)
+
+    def test_unknown_error_keeps_short_text(self) -> None:
+        message = vercel_app._friendly_ingest_error(ValueError("x" * 900))
+        self.assertEqual(len(message), 300)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -262,6 +262,20 @@ def _handle_holdings_command(chat_id: Any) -> None:
     _send_message(chat_id, _summarize(payload))
 
 
+def _friendly_ingest_error(exc: Exception) -> str:
+    """Translate the common upstream failures into an actionable chat reply."""
+    name = type(exc).__name__.lower()
+    text = str(exc)
+    lowered = text.lower()
+    if "serviceunavailable" in name or "503" in text or "overloaded" in lowered:
+        return "模型服务繁忙（上游 503），请 10 秒后重发这张截图"
+    if "timeout" in name or "timed out" in lowered or "timeout" in lowered:
+        return "模型响应超时，请重发一次；仍失败就把截图裁小"
+    if "quota" in lowered or "429" in text:
+        return "模型额度或频率受限，请稍后再试"
+    return text[:300]
+
+
 def _handle_photo(message: Dict[str, Any]) -> None:
     chat_id = (message.get("chat") or {}).get("id")
     if not _allowed_chat(chat_id):
@@ -303,7 +317,7 @@ def _handle_photo(message: Dict[str, Any]) -> None:
         _send_message(chat_id, _summarize(payload))
     except Exception as exc:
         logger.error("Telegram ingest failed: %s", type(exc).__name__)
-        _send_message(chat_id, f"识别失败：{exc}"[:600])
+        _send_message(chat_id, f"识别失败：{_friendly_ingest_error(exc)}")
     finally:
         _kv_delete(inflight_key)
 

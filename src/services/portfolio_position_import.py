@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 
 SCREENSHOT_TRADE_UID_PREFIX = "portfolio-screenshot:"
 MAX_VISION_TOKENS = 4096
+# Serverless (Vercel Hobby) caps a function at 60s: keep timeout * attempts
+# plus the Telegram download inside that budget.
+VISION_TIMEOUT_SECONDS = 22
+VISION_ATTEMPTS = 2
 
 POSITION_IMPORT_PROMPT = """请分析这张持仓截图（例如东方财富 App 的「持仓」页面），提取其中每一只持仓的股票代码、名称、持仓数量与成本价。
 
@@ -154,6 +158,8 @@ def extract_positions_from_image(image_bytes: bytes, mime_type: str) -> List[Dic
         image_bytes,
         mime_type,
         max_tokens=MAX_VISION_TOKENS,
+        timeout=VISION_TIMEOUT_SECONDS,
+        attempts=VISION_ATTEMPTS,
     )
     logger.debug("[PortfolioScreenshot] raw LLM response:\n%s", raw_text)
     rows = normalize_positions(raw_text)

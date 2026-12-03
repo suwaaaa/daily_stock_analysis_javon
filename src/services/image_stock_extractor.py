@@ -274,6 +274,7 @@ def _call_litellm_vision(
     *,
     prompt: str = EXTRACT_PROMPT,
     max_tokens: int = 1024,
+    timeout: int = VISION_API_TIMEOUT,
 ) -> str:
     """Extract structured data from an image using litellm (all providers via OpenAI vision format)."""
     global litellm
@@ -324,7 +325,7 @@ def _call_litellm_vision(
             }
         ],
         "max_tokens": max_tokens,
-        "timeout": VISION_API_TIMEOUT,
+        "timeout": timeout,
     }
     effective_api_key = str(deployment_params.get("api_key") or key or "").strip()
     if effective_api_key:
@@ -355,6 +356,8 @@ def call_vision_model(
     mime_type: str,
     *,
     max_tokens: int = 1024,
+    timeout: int = VISION_API_TIMEOUT,
+    attempts: int = 1,
 ) -> str:
     """Run one vision request with a caller-supplied prompt and raw text output.
 
@@ -362,6 +365,10 @@ def call_vision_model(
     example portfolio screenshot import): validates the image, resolves the
     configured vision route and returns the model's raw text for the caller to
     parse. Raises ``ValueError`` for an invalid image or missing vision config.
+
+    ``attempts`` retries transient upstream failures (for example Gemini
+    ``ServiceUnavailableError``) with a short backoff; callers under a serverless
+    time limit should keep ``timeout * attempts`` below that limit.
     """
     mime_type = (mime_type or "image/jpeg").strip().lower().split(";")[0].strip()
     if mime_type not in ALLOWED_MIME:
@@ -375,14 +382,34 @@ def call_vision_model(
     image_b64 = base64.b64encode(image_bytes).decode("ascii")
     model = _resolve_vision_model()
     keys = _get_api_keys_for_model(model, get_config())
-    key = random.choice(keys) if keys else None
-    return _call_litellm_vision(
-        image_b64,
-        mime_type,
-        api_key=key,
-        prompt=prompt,
-        max_tokens=max_tokens,
-    )
+
+    total_attempts = max(1, int(attempts))
+    last_error: Optional[Exception] = None
+    for attempt in range(total_attempts):
+        try:
+            key = random.choice(keys) if keys else None
+            return _call_litellm_vision(
+                image_b64,
+                mime_type,
+                api_key=key,
+                prompt=prompt,
+                max_tokens=max_tokens,
+                timeout=timeout,
+            )
+        except Exception as exc:
+            last_error = exc
+            if attempt + 1 < total_attempts:
+                delay = 2 ** attempt
+                logger.warning(
+                    "[Vision] attempt %d/%d failed (%s), retrying in %ss",
+                    attempt + 1,
+                    total_attempts,
+                    type(exc).__name__,
+                    delay,
+                )
+                time.sleep(delay)
+
+    raise last_error if last_error is not None else ValueError("Vision request failed")
 
 
 def extract_stock_codes_from_image(

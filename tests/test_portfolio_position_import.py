@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 from src.config import Config
 from src.services.portfolio_position_import import (
@@ -212,6 +213,56 @@ class ImportPositionsIntegrationTest(unittest.TestCase):
         self.assertEqual(contexts["600519"]["quantity"], 100.0)
         self.assertAlmostEqual(contexts["600519"]["avg_cost"], 1400.0)
         self.assertEqual(contexts["600519"]["market"], "cn")
+
+
+class VisionRetryTest(unittest.TestCase):
+    """Vision retries keep a serverless call inside its time budget."""
+
+    def test_retries_once_and_forwards_short_timeout(self) -> None:
+        import src.services.image_stock_extractor as extractor
+
+        calls: list[dict] = []
+
+        def fake(image_b64, mime_type, api_key=None, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise RuntimeError("ServiceUnavailableError")
+            return "[]"
+
+        with patch.object(extractor, "_verify_image_magic_bytes"), \
+             patch.object(extractor, "_resolve_vision_model", return_value="gemini/x"), \
+             patch.object(extractor, "_get_api_keys_for_model", return_value=[]), \
+             patch.object(extractor, "_call_litellm_vision", side_effect=fake), \
+             patch.object(extractor.time, "sleep"):
+            result = extractor.call_vision_model(
+                "prompt", b"\x89PNG\r\n\x1a\n" + b"\x00" * 32, "image/png",
+                timeout=5, attempts=2,
+            )
+
+        self.assertEqual(result, "[]")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["timeout"], 5)
+
+    def test_import_uses_short_timeout_and_two_attempts(self) -> None:
+        from src.services import portfolio_position_import as import_module
+
+        captured: dict = {}
+
+        def fake_call(prompt, image_bytes, mime_type, **kwargs):
+            captured.update(kwargs)
+            return '[{"code":"600519","quantity":100,"cost_price":1400}]'
+
+        with patch.object(import_module, "call_vision_model", side_effect=fake_call):
+            rows = import_module.extract_positions_from_image(b"\x89PNG", "image/png")
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(captured["timeout"], import_module.VISION_TIMEOUT_SECONDS)
+        self.assertEqual(captured["attempts"], import_module.VISION_ATTEMPTS)
+        self.assertLessEqual(
+            captured["timeout"] * captured["attempts"],
+            60,
+            "vision budget must stay under the Vercel Hobby function limit",
+        )
 
 
 if __name__ == "__main__":
