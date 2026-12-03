@@ -710,6 +710,7 @@ python main.py --etf-rotation         # ETF rotation signal + rule backtest (no 
 python main.py --no-market-review     # Stock analysis only
 python main.py --stocks 600519,300750 # Specify stocks
 python main.py --portfolio futu       # Use real Futu LONG stock holdings (overrides --stocks/STOCK_LIST)
+python main.py --with-portfolio       # Also inject local holdings (quantity/cost/PnL) into each analysis; unheld stocks keep the plain prompt
 python main.py --dry-run              # Fetch data only, no AI analysis
 python main.py --no-notify            # Don't send notifications
 python main.py --schedule             # Scheduled task mode
@@ -1778,6 +1779,54 @@ A: Check if Actions is enabled, and if cron expression is correct (note it's UTC
 ---
 
 ## Portfolio Web Notes
+
+### Daily analysis with real holdings
+
+- `python main.py --with-portfolio` reads the held quantity, average cost, total cost and unrealized PnL of each target from the local portfolio ledger and injects them as the low-sensitivity `portfolio_context` of that analysis.
+- Only currently held stocks receive the context; watchlist entries without a position keep the plain prompt and unchanged report structure.
+- An unavailable ledger, a resolution error or no matching position degrades to the ordinary analysis and never aborts the run.
+- The flag only affects CLI / `--schedule` batch runs. The per-position analysis on the `/portfolio` page always carries the context and does not depend on it.
+- The GitHub Actions daily job cannot read a local ledger (fresh checkout, `data/` is not persisted). Use the local scheduler or a self-hosted runner when the cloud run must also see holdings.
+
+### Position screenshot import (Eastmoney and similar)
+
+Broker apps expose no public API for a personal holding list (Eastmoney's MiaoXiang MX API is used only for capital flow and chip distribution, never personal positions). Screenshot path:
+
+```bash
+# Preview only by default; nothing is written
+python scripts/import_portfolio_screenshot.py ~/Desktop/eastmoney.png
+# Write after review (a default account is created when none exists)
+python scripts/import_portfolio_screenshot.py ~/Desktop/eastmoney.png --apply
+```
+
+- Parsing uses the vision model (`VISION_MODEL`; when unset it is inferred from the configured Gemini / Anthropic / OpenAI key, so `GEMINI_API_KEY` alone is enough).
+- Each screenshot position becomes one opening buy trade at the stated cost, with a `portfolio-screenshot:` `trade_uid` prefix. A repeat import replaces the trades created by the previous screenshot import instead of stacking, and never deletes hand-entered trades.
+- A screenshot carries a holding snapshot, not trade history: the open date and realized PnL are not real trades. Use the `/portfolio` page or CSV import when a full ledger is required.
+
+### Phone screenshot entry: Telegram → Vercel → GitHub Actions (optional)
+
+When moving the screenshot to the computer each time is unwanted, Vercel can receive it instead:
+
+1. **Create the bot**: talk to `@BotFather` on Telegram and keep `TELEGRAM_BOT_TOKEN`.
+2. **Attach storage**: add Upstash Redis from the Vercel Marketplace (free tier) and set `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` as Vercel env vars. Serverless has no persistent disk, so holdings live there.
+3. **Vercel env vars**: the three above plus `TELEGRAM_WEBHOOK_SECRET` (random string), `TELEGRAM_INGEST_CHAT_IDS` (allowed chats), `GITHUB_DISPATCH_TOKEN`, `GITHUB_REPOSITORY`, `CRON_SECRET`, and a vision-capable `GEMINI_API_KEY`.
+4. **Register the webhook**:
+
+```bash
+curl "https://api.telegram.org/bot<token>/setWebhook" \
+  -d "url=https://<your-vercel-domain>/api/telegram/webhook" \
+  -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
+```
+
+5. **Use it**: send the holdings screenshot to the bot as a photo (not a file). Vercel parses it, stores it in Upstash and replies with the holding count. Send `/holdings` to inspect the stored snapshot.
+6. **Dispatch with holdings**: on each cron tick Vercel loads the snapshot and passes it as the `holdings_json` workflow-dispatch input; the workflow adds `--with-portfolio` when it is non-empty, so each analysis carries quantity and cost.
+
+Limits and caveats:
+
+- Without KV configured the endpoint returns 503 and the cron still dispatches a plain analysis; the main path is unaffected.
+- Only Telegram photo messages are handled (max 5MB); an in-flight KV marker deduplicates retried updates.
+- Holdings are sensitive: the data passes through Telegram, Vercel and Upstash. Use the local `scripts/import_portfolio_screenshot.py` path when that is unacceptable.
+- Holdings travel only through the dispatch input; nothing is written into repository files or task payloads.
 
 ### Numeric validation for portfolio events and CSV imports
 

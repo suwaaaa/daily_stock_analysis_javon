@@ -349,6 +349,12 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
 
     parser.add_argument(
+        '--with-portfolio',
+        action='store_true',
+        help='把本地持仓台账（数量、成本、浮动盈亏）注入每只股票的分析上下文；无持仓的股票保持原有分析'
+    )
+
+    parser.add_argument(
         '--no-notify',
         action='store_true',
         help='不发送推送通知'
@@ -680,6 +686,67 @@ def _resolve_portfolio_stock_codes(args: argparse.Namespace) -> Optional[List[st
     ]
     logger.info("portfolio=futu overrode stocks/STOCK_LIST, using %d real equity position(s)", len(stock_codes))
     return stock_codes
+
+
+def _resolve_daily_portfolio_contexts(
+    args: argparse.Namespace,
+    *,
+    stock_codes: Optional[List[str]],
+) -> Optional[Dict[str, Dict[str, Any]]]:
+    """Build per-stock portfolio contexts for the daily batch run.
+
+    Two sources, in order: a dispatched holdings payload in
+    ``PORTFOLIO_HOLDINGS_JSON`` (cloud run) and then the local ledger
+    (``--with-portfolio``). Fail-open by design: a missing ledger, an unreadable
+    position or any resolution error must never stop the analysis run — the
+    affected stocks simply keep the position-free prompt.
+    """
+    if getattr(args, "dry_run", False) or not stock_codes:
+        return None
+
+    from src.services.portfolio_position_import import contexts_from_holdings_payload
+
+    dispatched = (os.getenv("PORTFOLIO_HOLDINGS_JSON") or "").strip()
+    if dispatched:
+        try:
+            contexts = contexts_from_holdings_payload(dispatched)
+        except Exception as exc:
+            logger.warning(
+                "PORTFOLIO_HOLDINGS_JSON ignored (invalid payload), continuing without it: %s",
+                exc,
+            )
+            return None
+        if contexts:
+            logger.info(
+                "Dispatched holdings attached for %d of %d target(s)",
+                len(contexts),
+                len(stock_codes),
+            )
+        return contexts or None
+
+    if not getattr(args, "with_portfolio", False):
+        return None
+
+    from src.services.portfolio_service import PortfolioService
+
+    try:
+        contexts = PortfolioService().resolve_position_contexts(stock_codes)
+    except Exception as exc:
+        logger.warning(
+            "--with-portfolio: portfolio context unavailable, continuing without it: %s",
+            exc,
+        )
+        return None
+
+    if contexts:
+        logger.info(
+            "--with-portfolio: attached position context for %d of %d target(s)",
+            len(contexts),
+            len(stock_codes),
+        )
+    else:
+        logger.info("--with-portfolio: no held position matched the analysis targets")
+    return contexts or None
 
 
 def _resolve_gate_expected_stock_codes(
@@ -1103,12 +1170,17 @@ def run_full_analysis(
         market_context_summary = ""
         market_context_full_report = ""
         market_context_generated_during_stock = False
+        portfolio_context_by_code = _resolve_daily_portfolio_contexts(
+            args,
+            stock_codes=stock_codes,
+        )
         pipeline = StockAnalysisPipeline(
             config=config,
             max_workers=args.workers,
             query_id=query_id,
             query_source="cli",
             save_context_snapshot=save_context_snapshot,
+            portfolio_context_by_code=portfolio_context_by_code,
             daily_market_context_enabled=should_use_daily_market_context,
             daily_market_context_allow_generate=should_use_daily_market_context,
         )

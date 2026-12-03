@@ -23,6 +23,10 @@ on:
         required: false
         default: false
         type: boolean
+      holdings_json:
+        description: '持仓快照 JSON（Vercel 派发时传入；手工触发请留空）'
+        required: false
+        type: string
 
 # 并发控制：同一时间只运行一个分析任务
 concurrency:
@@ -462,6 +466,9 @@ jobs:
           # 可选值: tickplus, tencent, akshare_sina, efinance, akshare_em, tickflow, tushare
           # 推荐 TickPlus；未显式配置顺序时，TICKPLUS_API_KEY 自动启用 tickplus 优先。
           REALTIME_SOURCE_PRIORITY: ${{ vars.REALTIME_SOURCE_PRIORITY }}
+
+          # 持仓快照（Vercel Telegram 入口派发时传入；仅在非空时启用 --with-portfolio）
+          PORTFOLIO_HOLDINGS_JSON: ${{ github.event.inputs.holdings_json }}
           
         run: |
           # 解析自选股配置：
@@ -565,13 +572,20 @@ jobs:
             echo "⚡ 已启用强制运行模式（跳过交易日检查）"
           fi
 
+          # Vercel 派发时携带持仓快照，启用逐股持仓上下文
+          PORTFOLIO_ARG=""
+          if [ -n "${PORTFOLIO_HOLDINGS_JSON:-}" ]; then
+            PORTFOLIO_ARG="--with-portfolio"
+            echo "📌 已接收持仓快照，启用 --with-portfolio"
+          fi
+
           # 执行分析
           if [ "$MODE" = "market-only" ]; then
-            python main.py --market-review $FORCE_RUN_ARG
+            python main.py --market-review $FORCE_RUN_ARG $PORTFOLIO_ARG
           elif [ "$MODE" = "stocks-only" ]; then
-            python main.py --no-market-review $FORCE_RUN_ARG
+            python main.py --no-market-review $FORCE_RUN_ARG $PORTFOLIO_ARG
           else
-            python main.py $FORCE_RUN_ARG
+            python main.py $FORCE_RUN_ARG $PORTFOLIO_ARG
           fi
       
       - name: 上传分析报告

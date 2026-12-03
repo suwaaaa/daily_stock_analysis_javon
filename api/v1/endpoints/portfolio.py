@@ -39,6 +39,7 @@ from src.services.task_queue import get_task_queue
 from src.services.portfolio_import_service import PortfolioImportService
 from src.services.portfolio_risk_service import PortfolioRiskService
 from src.services.portfolio_service import (
+    AmbiguousPositionAccountError,
     PortfolioBusyError,
     PortfolioConflictError,
     PortfolioOversellError,
@@ -454,6 +455,8 @@ def analyze_position(symbol: str, request: PortfolioPositionAnalysisRequest) -> 
         context = _resolve_position_analysis_context(service, symbol=symbol, account_id=request.account_id)
     except HTTPException:
         raise
+    except AmbiguousPositionAccountError as exc:
+        raise api_error(400, "ambiguous_position_account", str(exc))
     except ValueError as exc:
         raise _bad_request(exc)
     except Exception as exc:
@@ -498,61 +501,24 @@ def _resolve_position_analysis_context(
     symbol: str,
     account_id: Optional[int],
 ) -> dict:
+    """Resolve one held position into the low-sensitivity analysis context.
+
+    Delegates the position matching to ``PortfolioService.resolve_position_contexts``
+    so manual and batch (daily analysis) callers share one implementation.
+    """
     target = service._normalize_symbol_for_position(symbol)
     if not target:
         raise ValueError("symbol must not be empty")
 
-    snapshot = service.get_portfolio_snapshot(account_id=account_id, cost_method="fifo")
-    matches = []
-    for account in snapshot.get("accounts") or []:
-        for position in account.get("positions") or []:
-            position_symbol = service._normalize_symbol_for_position(
-                str(position.get("symbol") or "")
-            )
-            if position_symbol != target:
-                continue
-            try:
-                quantity = float(position.get("quantity") or 0)
-            except (TypeError, ValueError):
-                quantity = 0.0
-            if quantity <= 0:
-                continue
-            matches.append((account, position, position_symbol))
-
-    if not matches:
+    contexts = service.resolve_position_contexts(
+        [symbol],
+        account_id=account_id,
+        on_ambiguous="raise",
+    )
+    context = contexts.get(str(symbol).strip())
+    if context is None:
         raise api_error(404, "not_found", f"No non-zero portfolio position for {target}")
-    if account_id is None:
-        account_ids = {
-            int(account.get("account_id"))
-            for account, _, _ in matches
-            if account.get("account_id") is not None
-        }
-        if len(account_ids) > 1:
-            raise api_error(
-                400,
-                "ambiguous_position_account",
-                f"{target} is held in multiple accounts; pass account_id",
-            )
-
-    account, position, position_symbol = matches[0]
-    return {
-        "account_id": account.get("account_id"),
-        "account_name": account.get("account_name"),
-        "symbol": position_symbol or target,
-        "market": position.get("market"),
-        "currency": position.get("currency"),
-        "quantity": position.get("quantity"),
-        "avg_cost": position.get("avg_cost"),
-        "total_cost": position.get("total_cost"),
-        "unrealized_pnl_base": position.get("unrealized_pnl_base"),
-        "unrealized_pnl_pct": position.get("unrealized_pnl_pct"),
-        "price_source": position.get("price_source"),
-        "price_provider": position.get("price_provider"),
-        "price_date": position.get("price_date"),
-        "price_stale": bool(position.get("price_stale")),
-        "price_available": bool(position.get("price_available", True)),
-        "cost_method": snapshot.get("cost_method") or "fifo",
-    }
+    return context
 
 
 @router.post(

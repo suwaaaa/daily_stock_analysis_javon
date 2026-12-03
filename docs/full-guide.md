@@ -768,6 +768,7 @@ python main.py --no-market-review     # 仅个股分析
 python main.py --etf-rotation         # ETF 轮动信号 + 规则回测（不调用 LLM，见 docs/etf-rotation.md）
 python main.py --stocks 600519,300750 # 指定股票
 python main.py --portfolio futu       # 使用 Futu 真实 LONG 正股持仓（覆盖 --stocks/STOCK_LIST）
+python main.py --with-portfolio       # 每日分析同时注入本地持仓（数量/成本/浮盈），无持仓的股票保持原分析
 python main.py --dry-run              # 仅获取数据，不 AI 分析
 python main.py --no-notify            # 不发送推送
 python main.py --schedule             # 定时任务模式
@@ -2022,6 +2023,54 @@ worker 会把 `triggered`、`skipped`、`degraded`、`failed` 写入 `alert_trig
 - 直接在 Web 页面新增账户、删除误建账户，或录入交易、现金流水、公司行动等事件。
 - 通过 CSV 导入持仓记录，支持先 `dry_run` 预览，再决定是否正式写入。
 - 在事件列表中按账户、日期、方向、代码等条件筛选，并对单账户事件做删除修正。
+
+### 每日分析结合真实持仓
+
+- `python main.py --with-portfolio` 会在每只股票分析前，从本地持仓台账读取该股的数量、平均成本、总成本与浮动盈亏，作为低敏 `portfolio_context` 注入本次分析上下文。
+- 只有当前持有的股票会带上持仓上下文；自选池里没有持仓的股票保持原有分析，报告结构不变。
+- 台账不可用、读取失败或没有匹配持仓时自动降级为普通分析，不会中断本次运行。
+- 该开关只作用于 CLI / `--schedule` 的批量分析；Web 持仓页的“单股分析”入口本来就带持仓上下文，不依赖此开关。
+- GitHub Actions 的每日任务读不到本地台账：云端每次全新检出，`data/` 不持久化。需要云端也结合持仓时，应改用本地定时运行或自托管 runner。
+
+### 持仓截图导入（东方财富等）
+
+券商 App 没有个人持仓的公开 API（东方财富妙想 MX 接口只用于资金流、筹码等行情维度，不含个人持仓）。手机截图导入路径：
+
+```bash
+# 默认只预览识别结果，不写库
+python scripts/import_portfolio_screenshot.py ~/Desktop/eastmoney.png
+# 确认无误后写入（没有账户时会自动创建「东方财富」账户）
+python scripts/import_portfolio_screenshot.py ~/Desktop/eastmoney.png --apply
+```
+
+- 识别依赖 Vision 模型（`VISION_MODEL`；未显式设置时按已配置的 Gemini / Anthropic / OpenAI Key 推导，仅配置 `GEMINI_API_KEY` 也可用）。
+- 写入方式是按截图中的持仓数量与成本价生成一笔“买入”开仓交易，`trade_uid` 统一带 `portfolio-screenshot:` 前缀；重复导入会先替换上一次截图生成的交易，不会累加，也不会删除手工录入的交易。
+- 截图只有持仓结果、没有交易历史，因此买入时点与已实现盈亏不代表真实交易；需要完整台账请在 `/portfolio` 页面补录或改用 CSV 导入。
+
+### 手机截图入口：Telegram → Vercel → GitHub Actions（可选）
+
+不想每次把手机截图传到电脑时，可以让 Vercel 代收并保存：
+
+1. **建机器人**：Telegram 里找 `@BotFather` 创建 bot，拿到 `TELEGRAM_BOT_TOKEN`。
+2. **接存储**：Vercel 项目接入 Upstash Redis（Marketplace，有免费额度），把 `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` 填进 Vercel 环境变量。Vercel 没有持久磁盘，持仓只能存在这里。
+3. **配 Vercel 环境变量**：除上面三项外，还要 `TELEGRAM_WEBHOOK_SECRET`（随机长字符串）、`TELEGRAM_INGEST_CHAT_IDS`（只允许接收截图的会话 ID）、`GITHUB_DISPATCH_TOKEN`、`GITHUB_REPOSITORY`、`CRON_SECRET`；截图识别走 Vision 模型，所以 `GEMINI_API_KEY` 也要在 Vercel 里配一份。
+4. **注册 webhook**：
+
+```bash
+curl "https://api.telegram.org/bot<token>/setWebhook" \
+  -d "url=https://<你的-vercel-域名>/api/telegram/webhook" \
+  -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
+```
+
+5. **使用**：手机把东方财富持仓截图直接发给 bot（图片消息，不要用文件），Vercel 识别后写入 Upstash 并回复「已更新 N 条持仓」。发送 `/holdings` 可查看当前快照。
+6. **带持仓派发**：每天 cron 触发时，Vercel 读取这份持仓，作为 `holdings_json` 随 `workflow_dispatch` 传给工作流；工作流检测到非空就加 `--with-portfolio`，分析时逐股带上数量与成本。
+
+边界与注意：
+
+- 未配置 KV 时该入口返回 503，cron 仍按普通分析派发，不影响主链路。
+- 只处理 Telegram 图片消息（`photo`），最大 5MB；同一 `update` 用 KV 做在途去重，避免 Telegram 重试导致重复识别。
+- 持仓属于敏感数据，会经过 Telegram、Vercel 与 Upstash；介意时用本地入口 `scripts/import_portfolio_screenshot.py`。
+- 持仓只通过 dispatch input 传递，不写入仓库文件，也不会出现在任务列表或日志里。
 
 ### 相关接口
 

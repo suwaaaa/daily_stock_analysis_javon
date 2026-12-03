@@ -68,6 +68,10 @@ class PortfolioConflictError(Exception):
     """Raised when request conflicts with existing portfolio state."""
 
 
+class AmbiguousPositionAccountError(ValueError):
+    """Raised when a held symbol spans multiple accounts and no account_id is given."""
+
+
 class PortfolioOversellError(ValueError):
     """Raised when a sell would exceed the available position quantity."""
 
@@ -625,6 +629,101 @@ class PortfolioService:
             "limitations": aggregate["limitations"],
             "accounts": accounts_payload,
         }
+
+    def resolve_position_contexts(
+        self,
+        symbols: Iterable[str],
+        *,
+        account_id: Optional[int] = None,
+        cost_method: str = "fifo",
+        on_ambiguous: str = "skip",
+    ) -> Dict[str, Dict[str, Any]]:
+        """Build low-sensitivity analysis contexts for held symbols.
+
+        Returns ``{requested_symbol: context}`` for symbols with a non-zero
+        holding. Symbols without a position are simply absent, so callers can
+        pass the whole watchlist without failing the run. The context carries
+        the same fields the manual position-analysis endpoint exposes; it never
+        includes trades, cash ledger, news or prompts.
+
+        ``on_ambiguous`` controls the multi-account case (same symbol held in
+        more than one account without ``account_id``): ``"skip"`` drops the
+        symbol (batch runs), ``"raise"`` raises
+        :class:`AmbiguousPositionAccountError` (interactive callers).
+        """
+        requested = [str(symbol).strip() for symbol in (symbols or []) if str(symbol or "").strip()]
+        if not requested:
+            return {}
+
+        method = self._normalize_cost_method(cost_method)
+        snapshot = self.get_portfolio_snapshot(account_id=account_id, cost_method=method)
+
+        held: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = []
+        for account in snapshot.get("accounts") or []:
+            for position in account.get("positions") or []:
+                try:
+                    quantity = float(position.get("quantity") or 0)
+                except (TypeError, ValueError):
+                    quantity = 0.0
+                if quantity <= EPS:
+                    continue
+                held.append(
+                    (
+                        account,
+                        position,
+                        self._normalize_symbol_for_position(str(position.get("symbol") or "")),
+                    )
+                )
+
+        contexts: Dict[str, Dict[str, Any]] = {}
+        for symbol in requested:
+            candidates = {
+                self._normalize_symbol_for_position(symbol),
+                *self._build_symbol_filter_values(symbol),
+            }
+            candidates.discard("")
+            matches = [entry for entry in held if entry[2] in candidates]
+            if not matches:
+                continue
+
+            if account_id is None:
+                account_ids = {
+                    account.get("account_id")
+                    for account, _, _ in matches
+                    if account.get("account_id") is not None
+                }
+                if len(account_ids) > 1:
+                    if on_ambiguous == "raise":
+                        raise AmbiguousPositionAccountError(
+                            f"{symbol} is held in multiple accounts; pass account_id"
+                        )
+                    logger.warning(
+                        "Skipping portfolio context for %s: held in multiple accounts",
+                        symbol,
+                    )
+                    continue
+
+            account, position, position_symbol = matches[0]
+            contexts[symbol] = {
+                "account_id": account.get("account_id"),
+                "account_name": account.get("account_name"),
+                "symbol": position_symbol or symbol,
+                "market": position.get("market"),
+                "currency": position.get("currency"),
+                "quantity": position.get("quantity"),
+                "avg_cost": position.get("avg_cost"),
+                "total_cost": position.get("total_cost"),
+                "unrealized_pnl_base": position.get("unrealized_pnl_base"),
+                "unrealized_pnl_pct": position.get("unrealized_pnl_pct"),
+                "price_source": position.get("price_source"),
+                "price_provider": position.get("price_provider"),
+                "price_date": position.get("price_date"),
+                "price_stale": bool(position.get("price_stale")),
+                "price_available": bool(position.get("price_available", True)),
+                "cost_method": snapshot.get("cost_method") or method,
+            }
+
+        return contexts
 
     def refresh_fx_rates(
         self,

@@ -420,6 +420,7 @@ class StockAnalysisPipeline:
         analysis_skills: Optional[List[str]] = None,
         analysis_phase: str = "auto",
         portfolio_context: Optional[Dict[str, Any]] = None,
+        portfolio_context_by_code: Optional[Dict[str, Dict[str, Any]]] = None,
         daily_market_context_enabled: Optional[bool] = None,
         daily_market_context_allow_generate: bool = True,
     ):
@@ -443,6 +444,17 @@ class StockAnalysisPipeline:
         self.analysis_skills = list(analysis_skills) if analysis_skills is not None else None
         self.analysis_phase = analysis_phase or "auto"
         self.portfolio_context = dict(portfolio_context) if isinstance(portfolio_context, dict) else None
+        # Batch runs (daily analysis) resolve one context per stock; a per-code
+        # entry wins over the single-shot portfolio_context used by manual runs.
+        self.portfolio_context_by_code = (
+            {
+                str(code): dict(context)
+                for code, context in portfolio_context_by_code.items()
+                if isinstance(context, dict)
+            }
+            if isinstance(portfolio_context_by_code, dict)
+            else None
+        )
         self.daily_market_context_enabled = (
             bool(getattr(self.config, "daily_market_context_enabled", True))
             if daily_market_context_enabled is None
@@ -622,6 +634,20 @@ class StockAnalysisPipeline:
             logger.error(f"{stock_name}({code}) failed to fetch/save data: {e}")
             return False, error_msg
     
+    def _resolve_portfolio_context(self, code: str) -> Optional[Dict[str, Any]]:
+        """Return the low-sensitivity portfolio context for one analysis target.
+
+        Per-code contexts (daily batch runs) take precedence; the single-shot
+        attribute remains the fallback for manual/API callers.
+        """
+        by_code = getattr(self, "portfolio_context_by_code", None)
+        if isinstance(by_code, dict):
+            context = by_code.get(str(code))
+            if isinstance(context, dict):
+                return context
+        context = getattr(self, "portfolio_context", None)
+        return context if isinstance(context, dict) else None
+
     def analyze_stock(
         self,
         code: str,
@@ -655,9 +681,7 @@ class StockAnalysisPipeline:
         try:
             if _is_current_stock_cancelled():
                 return None
-            portfolio_context = getattr(self, "portfolio_context", None)
-            if not isinstance(portfolio_context, dict):
-                portfolio_context = None
+            portfolio_context = self._resolve_portfolio_context(code)
             is_index = (
                 analysis_target is not None
                 and analysis_target.asset_type == ParseStatus.INDEX
