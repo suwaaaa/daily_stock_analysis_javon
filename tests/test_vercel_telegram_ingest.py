@@ -236,5 +236,41 @@ class FriendlyErrorTest(unittest.TestCase):
         self.assertEqual(len(message), 300)
 
 
+class CronAuthTest(unittest.TestCase):
+    """Manual dispatch accepts a Bearer header or the ?token= query form."""
+
+    def setUp(self) -> None:
+        self.client = TestClient(vercel_app.app)
+        self.env = patch.dict(os.environ, {"CRON_SECRET": "cron-secret"}, clear=False)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def _call(self, *, header: str | None = None, token: str | None = None):
+        url = "/api/cron/daily-analysis"
+        if token is not None:
+            url = f"{url}?token={token}"
+        headers = {"Authorization": header} if header else {}
+        with patch.object(
+            vercel_app, "_dispatch_daily_analysis", return_value={"status": "dispatched"}
+        ) as dispatch:
+            response = self.client.get(url, headers=headers)
+        return response, dispatch
+
+    def test_bearer_header_is_accepted(self) -> None:
+        response, dispatch = self._call(header="Bearer cron-secret")
+        self.assertEqual(response.status_code, 200)
+        dispatch.assert_called_once()
+
+    def test_query_token_is_accepted_for_manual_runs(self) -> None:
+        response, dispatch = self._call(token="cron-secret")
+        self.assertEqual(response.status_code, 200)
+        dispatch.assert_called_once()
+
+    def test_wrong_or_missing_secret_is_rejected(self) -> None:
+        self.assertEqual(self._call()[0].status_code, 401)
+        self.assertEqual(self._call(header="Bearer nope")[0].status_code, 401)
+        self.assertEqual(self._call(token="nope")[0].status_code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()

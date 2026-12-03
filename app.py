@@ -59,12 +59,20 @@ def _setting(name: str) -> str:
 
 
 def _verify_cron_auth(request: Request) -> None:
-    """Validate Authorization: Bearer <CRON_SECRET> on the scheduled trigger."""
+    """Validate Authorization: Bearer <CRON_SECRET> on the scheduled trigger.
+
+    ``?token=<CRON_SECRET>`` is accepted as well so the dispatch can be started
+    from a browser or phone that cannot set headers; it is the same long random
+    secret.
+    """
     cron_secret = _env("CRON_SECRET")
-    auth_header = request.headers.get("authorization", "")
-    expected = f"Bearer {cron_secret}"
-    if not cron_secret or not hmac.compare_digest(auth_header, expected):
+    if not cron_secret:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {cron_secret}"):
+        return
+    if hmac.compare_digest(request.query_params.get("token", ""), cron_secret):
+        return
+    raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 # ---------------------------------------------------------------- KV store
