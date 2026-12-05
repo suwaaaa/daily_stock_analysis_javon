@@ -131,3 +131,36 @@ class RunSectorRotationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SectorSourceFallbackTest(unittest.TestCase):
+    """East Money is blocked on shared CI runners; Sina/THS must carry the snapshot."""
+
+    def test_falls_back_to_sina_when_eastmoney_is_blocked(self) -> None:
+        import sys
+        import types
+        from unittest import mock
+
+        import pandas as pd
+
+        from src.services.sector_rotation_service import default_fetch_sector_rows
+
+        fake = types.SimpleNamespace()
+
+        def _blocked():
+            raise ConnectionError("RemoteDisconnected")
+
+        fake.stock_board_industry_name_em = _blocked
+        fake.stock_sector_fund_flow_rank = _blocked
+        fake.stock_sector_spot = lambda indicator: pd.DataFrame(
+            [{"板块": "银行", "涨跌幅": 1.2}, {"板块": "半导体", "涨跌幅": -0.8}]
+        )
+        fake.stock_board_industry_name_ths = _blocked
+
+        with mock.patch.dict(sys.modules, {"akshare": fake}):
+            rows = default_fetch_sector_rows()
+
+        ranked = compute_rotation(rows)
+        self.assertEqual([item["sector"] for item in ranked], ["银行", "半导体"])
+        self.assertIsNone(ranked[0]["pct_5d"])
+        self.assertIsNone(ranked[0]["net_inflow_yi"])
+

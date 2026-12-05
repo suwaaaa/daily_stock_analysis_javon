@@ -76,17 +76,8 @@ def _fetch_with_retry(label: str, fetch: Callable[[], Any], attempts: int = _FET
     raise RotationUnavailable(f"{label} unavailable: {last_error}") from last_error
 
 
-def default_fetch_sector_rows() -> List[Dict[str, Any]]:
-    """Read one day of sector performance and fund flow from AkShare.
-
-    Returns rows shaped as ``{"sector", "pct_1d", "pct_5d", "pct_20d",
-    "net_inflow_yi"}``; unsupported fields stay ``None`` rather than ``0``.
-    """
-    try:
-        import akshare as ak
-    except Exception as exc:  # pragma: no cover - dependency guard
-        raise RotationUnavailable(f"AkShare is not available: {exc}") from exc
-
+def _eastmoney_rows(ak) -> List[Dict[str, Any]]:
+    """East Money industry board: 1-day move plus 5/10-day moves and inflow."""
     rows: Dict[str, Dict[str, Any]] = {}
     source_count = 0
 
@@ -139,8 +130,74 @@ def default_fetch_sector_rows() -> List[Dict[str, Any]]:
                 entry["net_inflow_yi"] = inflow / 1e8 if inflow is not None else None
 
     if not source_count or not rows:
-        raise RotationUnavailable("No sector data source returned rows")
+        raise RotationUnavailable("East Money board rows are empty")
     return list(rows.values())
+
+
+def _frame_rows(frame, name_candidates: Sequence[str]) -> List[Dict[str, Any]]:
+    """Shape a sector frame as 1-day rows; only 涨跌幅 is taken from price-only sources."""
+    if frame is None or getattr(frame, "empty", True):
+        return []
+    columns = list(frame.columns)
+    name_col = None
+    for needle in name_candidates:
+        name_col = _pick_column(columns, needle)
+        if name_col:
+            break
+    pct_col = _pick_column(columns, "涨跌幅")
+    if not name_col or not pct_col:
+        return []
+    rows: List[Dict[str, Any]] = []
+    for _, row in frame.iterrows():
+        name = str(row.get(name_col) or "").strip()
+        if not name:
+            continue
+        rows.append({"sector": name, "pct_1d": _as_float(row.get(pct_col))})
+    return rows
+
+
+def _sina_rows(ak) -> List[Dict[str, Any]]:
+    """Sina industry board: reachable from CI runners where East Money blocks.
+
+    Sina only exposes a 1-day move, so 5/10-day legs and inflow stay unknown
+    instead of being fabricated.
+    """
+    frame = _fetch_with_retry("Sina sector board", lambda: ak.stock_sector_spot(indicator="新浪行业"))
+    return _frame_rows(frame, ("板块", "名称"))
+
+
+def _ths_rows(ak) -> List[Dict[str, Any]]:
+    """THS industry board, third choice when both other sources are blocked."""
+    frame = _fetch_with_retry("THS sector board", ak.stock_board_industry_name_ths)
+    return _frame_rows(frame, ("板块", "名称"))
+
+
+def default_fetch_sector_rows() -> List[Dict[str, Any]]:
+    """Read one day of sector performance, preferring the richest source.
+
+    East Money supplies 1/5/10-day moves and main-fund inflow; Sina and THS are
+    price-only fallbacks so shared CI runners still get a rotation snapshot.
+    Rows shaped as ``{"sector", "pct_1d", "pct_5d", "pct_20d",
+    "net_inflow_yi"}``; unsupported fields stay ``None`` rather than ``0``.
+    """
+    try:
+        import akshare as ak
+    except Exception as exc:  # pragma: no cover - dependency guard
+        raise RotationUnavailable(f"AkShare is not available: {exc}") from exc
+
+    errors: List[str] = []
+    for label, fetch in (("East Money", _eastmoney_rows), ("Sina", _sina_rows), ("THS", _ths_rows)):
+        try:
+            rows = fetch(ak)
+        except RotationUnavailable as exc:
+            logger.warning("%s sector source unavailable: %s", label, exc)
+            errors.append(f"{label}: {exc}")
+            continue
+        if rows:
+            logger.info("Sector rotation source: %s (%s rows)", label, len(rows))
+            return rows
+        errors.append(f"{label}: returned no rows")
+    raise RotationUnavailable("No sector data source returned rows (" + "; ".join(errors) + ")")
 
 
 def _momentum(row: Dict[str, Any]) -> float:
