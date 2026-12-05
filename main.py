@@ -24,6 +24,7 @@ A股自选股智能分析系统 - 主调度程序
 from __future__ import annotations
 
 import json
+import importlib
 import multiprocessing
 import os
 from pathlib import Path
@@ -735,12 +736,13 @@ def _resolve_daily_portfolio_contexts(
     if getattr(args, "dry_run", False) or not stock_codes:
         return None
 
-    from src.services.portfolio_position_import import contexts_from_holdings_payload
-
     dispatched = (os.getenv("PORTFOLIO_HOLDINGS_JSON") or "").strip()
     if dispatched:
         try:
-            contexts = contexts_from_holdings_payload(dispatched)
+            # Resolved dynamically so the frozen desktop backend does not pull
+            # the vision stack (litellm) into its PyInstaller graph.
+            module = importlib.import_module("src.services.portfolio_position_import")
+            contexts = module.contexts_from_holdings_payload(dispatched)
         except Exception as exc:
             logger.warning(
                 "PORTFOLIO_HOLDINGS_JSON ignored (invalid payload), continuing without it: %s",
@@ -758,10 +760,10 @@ def _resolve_daily_portfolio_contexts(
     if not getattr(args, "with_portfolio", False):
         return None
 
-    from src.services.portfolio_service import PortfolioService
-
     try:
-        contexts = PortfolioService().resolve_position_contexts(stock_codes)
+        # Dynamic for the same frozen-build reason as above.
+        service_cls = importlib.import_module("src.services.portfolio_service").PortfolioService
+        contexts = service_cls().resolve_position_contexts(stock_codes)
     except Exception as exc:
         logger.warning(
             "--with-portfolio: portfolio context unavailable, continuing without it: %s",
