@@ -97,9 +97,6 @@ class OverviewPageTest(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self._load_latest_rotation = vercel_app.load_latest_rotation
-        rotation_patch = patch.object(vercel_app, "load_latest_rotation", return_value=[])
-        rotation_patch.start()
-        self.addCleanup(rotation_patch.stop)
 
     def test_requires_view_token(self) -> None:
         with patch.object(vercel_app, "kv_configured", return_value=True):
@@ -118,6 +115,7 @@ class OverviewPageTest(unittest.TestCase):
                 vercel_app, "load_latest_quant_snapshot", return_value=("2026-12-05", FACTORS)
             ),
             patch.object(vercel_app, "load_history_runs", return_value=RUNS),
+            patch.object(vercel_app, "load_rotation_snapshot", return_value=("", [])),
         ):
             response = self.client.get(f"/overview?token={VIEW_TOKEN}")
         self.assertEqual(response.status_code, 200)
@@ -136,6 +134,7 @@ class OverviewPageTest(unittest.TestCase):
             patch.object(vercel_app, "load_holdings", return_value=None),
             patch.object(vercel_app, "load_latest_quant_snapshot", return_value=("", [])),
             patch.object(vercel_app, "load_history_runs", return_value=[]),
+            patch.object(vercel_app, "load_rotation_snapshot", return_value=("", [])),
         ):
             response = self.client.get(f"/overview?token={VIEW_TOKEN}")
         self.assertEqual(response.status_code, 200)
@@ -154,7 +153,9 @@ class OverviewPageTest(unittest.TestCase):
                 vercel_app, "load_latest_quant_snapshot", return_value=("2026-12-05", FACTORS)
             ),
             patch.object(vercel_app, "load_history_runs", return_value=[]),
-            patch.object(vercel_app, "load_latest_rotation", return_value=ROTATION),
+            patch.object(
+                vercel_app, "load_rotation_snapshot", return_value=("2026-12-05", ROTATION)
+            ),
         ):
             response = self.client.get(f"/overview?token={VIEW_TOKEN}")
         self.assertEqual(response.status_code, 200)
@@ -165,6 +166,7 @@ class OverviewPageTest(unittest.TestCase):
         self.assertIn("加速", body)
         self.assertIn("退潮", body)
         self.assertIn("12.3", body)
+        self.assertIn("快照 2026-12-05", body)
 
     def test_renders_dash_for_missing_rank_change(self) -> None:
         rows = [
@@ -177,7 +179,9 @@ class OverviewPageTest(unittest.TestCase):
             patch.object(vercel_app, "load_holdings", return_value=None),
             patch.object(vercel_app, "load_latest_quant_snapshot", return_value=("", [])),
             patch.object(vercel_app, "load_history_runs", return_value=[]),
-            patch.object(vercel_app, "load_latest_rotation", return_value=rows),
+            patch.object(
+                vercel_app, "load_rotation_snapshot", return_value=("2026-12-05", rows)
+            ),
         ):
             response = self.client.get(f"/overview?token={VIEW_TOKEN}")
         body = response.text
@@ -205,6 +209,7 @@ class OverviewPageTest(unittest.TestCase):
                 return_value=("2026-12-04", archive_factors),
             ),
             patch.object(vercel_app, "load_history_runs", return_value=[]),
+            patch.object(vercel_app, "load_rotation_snapshot", return_value=("", [])),
         ):
             response = self.client.get(f"/overview?token={VIEW_TOKEN}")
         self.assertEqual(response.status_code, 200)

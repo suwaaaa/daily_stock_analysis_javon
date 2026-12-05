@@ -162,12 +162,23 @@ def _load_snapshot(target_date: str, days: int, limit: int) -> Dict[str, Any]:
                     "hit": row.hit,
                 }
             )
+        # Board data can lag the K-line by a session, so the rotation day is
+        # picked independently instead of being filtered by the factor day.
+        rotation_day_row = (
+            session.query(SectorRotationDailyRecord.trade_date)
+            .order_by(SectorRotationDailyRecord.trade_date.desc())
+            .first()
+        )
+        rotation_day = rotation_day_row[0] if rotation_day_row else None
         return {
             "trade_date": day.strftime("%Y-%m-%d"),
             "days": days,
             "factors": factors,
             "forecasts": forecasts,
-            "rotation": _rotation_rows(session, SectorRotationDailyRecord, day),
+            "rotation": _rotation_rows(session, SectorRotationDailyRecord, rotation_day)
+            if rotation_day
+            else [],
+            "rotation_date": rotation_day.strftime("%Y-%m-%d") if rotation_day else "",
         }
 
 
@@ -209,6 +220,7 @@ def build_payload(snapshot: Dict[str, Any], *, commit: str = "") -> Dict[str, An
         "factors": snapshot.get("factors") or [],
         "forecasts": snapshot.get("forecasts") or [],
         "rotation": snapshot.get("rotation") or [],
+        "rotation_date": snapshot.get("rotation_date") or "",
     }
 
 

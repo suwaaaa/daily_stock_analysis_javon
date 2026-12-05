@@ -115,6 +115,63 @@ class QuantSyncTest(unittest.TestCase):
         body = json.loads(stored["quant:day:2026-12-05"])
         self.assertEqual(body["rotation"][0]["sector"], "机器人")
 
+    def test_sync_stores_lagging_rotation_day_separately(self) -> None:
+        stored: dict = {}
+        payload = dict(PAYLOAD)
+        payload["rotation_date"] = "2026-12-06"
+        payload["rotation"] = [
+            {"sector": "机器人", "trade_date": "2026-12-06", "rank": 1, "phase": "fading"}
+        ]
+
+        with patch.object(vercel_app, "kv_configured", return_value=True), \
+             patch.object(
+                 vercel_app,
+                 "_kv_set_ex",
+                 side_effect=lambda key, value, ttl: stored.update({key: value}),
+             ), \
+             patch.object(vercel_app, "_kv_command", return_value="OK"):
+            response = self._sync(payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["rotation_date"], "2026-12-06")
+        body = json.loads(stored["quant:day:2026-12-05"])
+        self.assertEqual(body["rotation"], [])
+        rotation_body = json.loads(stored["quant:rotation:2026-12-06"])
+        self.assertEqual(rotation_body["rotation"][0]["sector"], "机器人")
+
+    def test_load_rotation_snapshot_reads_rotation_index(self) -> None:
+        rotation_body = json.dumps(
+            {
+                "trade_date": "2026-12-06",
+                "rotation": [
+                    {"sector": "煤炭", "rank": 2},
+                    {"sector": "机器人", "rank": 1},
+                ],
+            },
+            ensure_ascii=False,
+        )
+
+        def fake_kv(parts):
+            if parts[0] == "ZREVRANGE" and parts[1] == "quant:rotation:index":
+                return ["2026-12-06"]
+            if parts[0] == "ZREVRANGE":
+                return ["2026-12-05"]
+            return "OK"
+
+        with patch.object(vercel_app, "kv_configured", return_value=True), \
+             patch.object(vercel_app, "_kv_command", side_effect=fake_kv), \
+             patch.object(
+                 vercel_app,
+                 "_kv_get",
+                 side_effect=lambda key: rotation_body
+                 if key == "quant:rotation:2026-12-06"
+                 else None,
+             ):
+            day, rows = vercel_app.load_rotation_snapshot()
+
+        self.assertEqual(day, "2026-12-06")
+        self.assertEqual([item["sector"] for item in rows], ["机器人", "煤炭"])
+
     def test_series_filters_by_code(self) -> None:
         stored = {"quant:day:2026-12-05": json.dumps(PAYLOAD, ensure_ascii=False)}
 

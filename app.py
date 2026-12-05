@@ -50,6 +50,9 @@ _HISTORY_SCHEMA_VERSION = 2
 _HISTORY_SCHEMA_VERSIONS = (1, 2)
 _QUANT_INDEX_KEY = "quant:index"
 _QUANT_DAY_PREFIX = "quant:day:"
+# Rotation snapshots keep their own day when the board data lags the factor day.
+_QUANT_ROTATION_INDEX_KEY = "quant:rotation:index"
+_QUANT_ROTATION_PREFIX = "quant:rotation:"
 _QUANT_DAY_TTL_SECONDS = 400 * 24 * 3600
 _QUANT_MAX_DAYS = 400
 _QUANT_MAX_BODY_BYTES = 512 * 1024
@@ -404,6 +407,15 @@ def save_quant_snapshot(payload: Dict[str, Any]) -> Dict[str, Any]:
         datetime.strptime(trade_date, "%Y-%m-%d")
     except ValueError as exc:
         raise ValueError("trade_date must be YYYY-MM-DD") from exc
+    rotation_rows = [item for item in rotation or [] if isinstance(item, dict)]
+    rotation_date = str(payload.get("rotation_date") or "").strip()[:10]
+    if not rotation_date:
+        rotation_date = trade_date
+    else:
+        try:
+            datetime.strptime(rotation_date, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError("rotation_date must be YYYY-MM-DD") from exc
     body = json.dumps(
         {
             "trade_date": trade_date,
@@ -411,7 +423,9 @@ def save_quant_snapshot(payload: Dict[str, Any]) -> Dict[str, Any]:
             "commit": payload.get("commit"),
             "factors": factors,
             "forecasts": forecasts if isinstance(forecasts, list) else [],
-            "rotation": rotation if isinstance(rotation, list) else [],
+            # Same-day rotation stays embedded so older readers keep working;
+            # a lagging board day is stored under its own key instead.
+            "rotation": rotation_rows if rotation_date == trade_date else [],
         },
         ensure_ascii=False,
     )
@@ -419,11 +433,32 @@ def save_quant_snapshot(payload: Dict[str, Any]) -> Dict[str, Any]:
     score = datetime.strptime(trade_date, "%Y-%m-%d").toordinal()
     _kv_command(["ZADD", _QUANT_INDEX_KEY, str(score), trade_date])
     _kv_command(["ZREMRANGEBYRANK", _QUANT_INDEX_KEY, "0", str(-(_QUANT_MAX_DAYS + 1))])
+    if rotation_rows:
+        rotation_body = json.dumps(
+            {"trade_date": rotation_date, "rotation": rotation_rows},
+            ensure_ascii=False,
+        )
+        _kv_set_ex(
+            f"{_QUANT_ROTATION_PREFIX}{rotation_date}",
+            rotation_body,
+            _QUANT_DAY_TTL_SECONDS,
+        )
+        rotation_score = datetime.strptime(rotation_date, "%Y-%m-%d").toordinal()
+        _kv_command(["ZADD", _QUANT_ROTATION_INDEX_KEY, str(rotation_score), rotation_date])
+        _kv_command(
+            [
+                "ZREMRANGEBYRANK",
+                _QUANT_ROTATION_INDEX_KEY,
+                "0",
+                str(-(_QUANT_MAX_DAYS + 1)),
+            ]
+        )
     return {
         "trade_date": trade_date,
         "factors": len(factors),
         "forecasts": len(forecasts or []),
-        "rotation": len(rotation) if isinstance(rotation, list) else 0,
+        "rotation": len(rotation_rows),
+        "rotation_date": rotation_date if rotation_rows else "",
     }
 
 
@@ -959,24 +994,57 @@ _PHASE_LABELS = {
 }
 
 
-def load_latest_rotation() -> List[Dict[str, Any]]:
-    """Return the sector rotation rows stored with the newest quant snapshot."""
+def load_rotation_snapshot() -> Tuple[str, List[Dict[str, Any]]]:
+    """Return the newest sector rotation day and its rows.
+
+    Rotation days are stored separately from factor days because the board
+    data source can lag the daily K-line by a session; same-day snapshots
+    embedded by older runners are still read as a fallback.
+    """
     if not kv_configured():
-        return []
-    days = _kv_command(["ZREVRANGE", _QUANT_INDEX_KEY, "0", "0"]) or []
+        return "", []
+    days = _kv_command(["ZREVRANGE", _QUANT_ROTATION_INDEX_KEY, "0", "0"]) or []
     day = next((item for item in days if isinstance(item, str) and item), "")
-    if not day:
-        return []
-    raw = _kv_get(f"{_QUANT_DAY_PREFIX}{day}")
+    if day:
+        raw = _kv_get(f"{_QUANT_ROTATION_PREFIX}{day}")
+        if raw:
+            try:
+                snapshot = json.loads(raw)
+            except json.JSONDecodeError:
+                snapshot = {}
+            rows = [
+                item for item in snapshot.get("rotation") or [] if isinstance(item, dict)
+            ]
+            if rows:
+                rows.sort(
+                    key=lambda item: (
+                        item.get("rank") if isinstance(item.get("rank"), int) else 999
+                    )
+                )
+                return day, rows
+    factor_days = _kv_command(["ZREVRANGE", _QUANT_INDEX_KEY, "0", "0"]) or []
+    factor_day = next(
+        (item for item in factor_days if isinstance(item, str) and item), ""
+    )
+    if not factor_day:
+        return "", []
+    raw = _kv_get(f"{_QUANT_DAY_PREFIX}{factor_day}")
     if not raw:
-        return []
+        return "", []
     try:
         snapshot = json.loads(raw)
     except json.JSONDecodeError:
-        return []
+        return "", []
     rows = [item for item in snapshot.get("rotation") or [] if isinstance(item, dict)]
+    if not rows:
+        return "", []
     rows.sort(key=lambda item: item.get("rank") if isinstance(item.get("rank"), int) else 999)
-    return rows
+    return factor_day, rows
+
+
+def load_latest_rotation() -> List[Dict[str, Any]]:
+    """Return only the newest sector rotation rows (see ``load_rotation_snapshot``)."""
+    return load_rotation_snapshot()[1]
 
 
 def _holdings_rows_html(
@@ -1091,6 +1159,7 @@ def _render_overview_page(
     factors: List[Dict[str, Any]],
     runs: List[Dict[str, Any]],
     rotation: Optional[List[Dict[str, Any]]] = None,
+    rotation_as_of: str = "",
 ) -> str:
     rotation = rotation or []
     items = list((holdings or {}).get("holdings") or [])
@@ -1164,7 +1233,7 @@ def _render_overview_page(
 <div class='cards'>
 <div class='card'><div class='k'>持仓</div><div class='v'>{len(items)} 只</div><div class='k'>快照 {html.escape(as_of)}</div></div>
 <div class='card'><div class='k'>量化因子</div><div class='v'>{len(factors)} 只</div><div class='k'>快照 {html.escape(quant_as_of)}</div></div>
-<div class='card'><div class='k'>板块轮动</div><div class='v'>{len(rotation)} 个板块</div><div class='k'>快照 {html.escape(quant_as_of)}</div></div>
+<div class='card'><div class='k'>板块轮动</div><div class='v'>{len(rotation)} 个板块</div><div class='k'>快照 {html.escape(rotation_as_of or '-')}</div></div>
 <div class='card'><div class='k'>历史归档</div><div class='v'>{len(runs)} 次</div><div class='k'>最近 20 次</div></div>
 </div>
 <h2>持仓</h2>
@@ -1186,13 +1255,15 @@ def overview_page(request: Request) -> HTMLResponse:
     if not kv_configured():
         raise HTTPException(status_code=503, detail="KV is not configured")
     trade_date, factors = load_latest_quant_snapshot()
+    rotation_date, rotation = load_rotation_snapshot()
     response = HTMLResponse(
         _render_overview_page(
             load_holdings(),
             trade_date,
             factors,
             load_history_runs(20),
-            load_latest_rotation(),
+            rotation,
+            rotation_date,
         )
     )
     token = request.query_params.get("token", "")
