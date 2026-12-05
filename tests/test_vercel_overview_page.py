@@ -64,12 +64,42 @@ RUNS = [
 ]
 
 
+ROTATION = [
+    {
+        "sector": "机器人",
+        "trade_date": "2026-12-05",
+        "pct_1d": 1.2,
+        "pct_5d": 4.6,
+        "net_inflow_yi": 12.3,
+        "rank": 1,
+        "rank_prev": 4,
+        "rank_change": 3,
+        "phase": "accelerating",
+    },
+    {
+        "sector": "白酒",
+        "trade_date": "2026-12-05",
+        "pct_1d": -0.8,
+        "pct_5d": -3.1,
+        "net_inflow_yi": -6.4,
+        "rank": 9,
+        "rank_prev": 3,
+        "rank_change": -6,
+        "phase": "fading",
+    },
+]
+
+
 class OverviewPageTest(unittest.TestCase):
     def setUp(self) -> None:
         self.client = TestClient(vercel_app.app)
         self.env = patch.dict(os.environ, {"HISTORY_VIEW_TOKEN": VIEW_TOKEN}, clear=False)
         self.env.start()
         self.addCleanup(self.env.stop)
+        self._load_latest_rotation = vercel_app.load_latest_rotation
+        rotation_patch = patch.object(vercel_app, "load_latest_rotation", return_value=[])
+        rotation_patch.start()
+        self.addCleanup(rotation_patch.stop)
 
     def test_requires_view_token(self) -> None:
         with patch.object(vercel_app, "kv_configured", return_value=True):
@@ -112,8 +142,48 @@ class OverviewPageTest(unittest.TestCase):
         body = response.text
         self.assertIn("还没有持仓快照", body)
         self.assertIn("还没有量化快照", body)
+        self.assertIn("还没有板块轮动快照", body)
         self.assertIn("还没有归档记录", body)
         self.assertNotIn("polyline", body)
+
+    def test_renders_rotation_table_with_phase_labels(self) -> None:
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "load_holdings", return_value=HOLDINGS),
+            patch.object(
+                vercel_app, "load_latest_quant_snapshot", return_value=("2026-12-05", FACTORS)
+            ),
+            patch.object(vercel_app, "load_history_runs", return_value=[]),
+            patch.object(vercel_app, "load_latest_rotation", return_value=ROTATION),
+        ):
+            response = self.client.get(f"/overview?token={VIEW_TOKEN}")
+        self.assertEqual(response.status_code, 200)
+        body = response.text
+        self.assertIn("板块轮动", body)
+        self.assertIn("<td>机器人</td>", body)
+        self.assertIn("+3", body)
+        self.assertIn("加速", body)
+        self.assertIn("退潮", body)
+        self.assertIn("12.3", body)
+
+    def test_renders_dash_for_missing_rank_change(self) -> None:
+        rows = [
+            {"sector": "券商", "pct_1d": None, "pct_5d": None,
+             "net_inflow_yi": None, "rank": 1, "rank_prev": None,
+             "rank_change": None, "phase": "diverging"}
+        ]
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "load_holdings", return_value=None),
+            patch.object(vercel_app, "load_latest_quant_snapshot", return_value=("", [])),
+            patch.object(vercel_app, "load_history_runs", return_value=[]),
+            patch.object(vercel_app, "load_latest_rotation", return_value=rows),
+        ):
+            response = self.client.get(f"/overview?token={VIEW_TOKEN}")
+        body = response.text
+        self.assertIn("<td>券商</td>", body)
+        self.assertIn("分歧", body)
+        self.assertNotIn("None", body)
 
     def test_renders_composite_score_from_archive_payload(self) -> None:
         archive_factors = [
@@ -141,6 +211,17 @@ class OverviewPageTest(unittest.TestCase):
         body = response.text
         self.assertIn("63.4", body)  # composite_score from the archive export
         self.assertNotIn('f"<td>-</td>', body)
+
+    def test_load_latest_rotation_reads_snapshot_body(self) -> None:
+        body = json.dumps({"trade_date": "2026-12-05", "rotation": ROTATION}, ensure_ascii=False)
+
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "_kv_command", return_value=["2026-12-05"]),
+            patch.object(vercel_app, "_kv_get", return_value=body),
+        ):
+            rows = self._load_latest_rotation()
+        self.assertEqual([item["sector"] for item in rows], ["机器人", "白酒"])
 
     def test_load_latest_quant_snapshot_reads_newest_day(self) -> None:
         snapshot = json.dumps({"trade_date": "2026-12-05", "factors": FACTORS})

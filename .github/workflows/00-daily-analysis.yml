@@ -630,6 +630,8 @@ jobs:
             export STOCK_LIST="600519"
           fi
           python main.py --quant --quant-days 60 || exit 1
+          # 板块轮动快照与量化同批产出，随同一份载荷归档；数据源不可用时直接失败。
+          python main.py --sector-rotation || exit 1
           if [ -z "${HISTORY_SYNC_URL:-}" ] || [ -z "${HISTORY_SYNC_TOKEN:-}" ]; then
             echo "⏭ 未配置 HISTORY_SYNC_URL / HISTORY_SYNC_TOKEN，跳过量化归档"
             exit 0

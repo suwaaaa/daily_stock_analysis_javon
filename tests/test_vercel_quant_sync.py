@@ -84,6 +84,37 @@ class QuantSyncTest(unittest.TestCase):
         self.assertEqual(json.loads(stored["quant:day:2026-12-05"])["trade_date"], "2026-12-05")
         self.assertTrue(any(parts[0] == "ZADD" for parts in calls))
 
+    def test_sync_stores_rotation_snapshot(self) -> None:
+        stored: dict = {}
+        payload = dict(PAYLOAD)
+        payload["rotation"] = [
+            {
+                "sector": "机器人",
+                "trade_date": "2026-12-05",
+                "pct_1d": 1.2,
+                "pct_5d": 4.6,
+                "net_inflow_yi": 12.3,
+                "rank": 1,
+                "rank_prev": 4,
+                "rank_change": 3,
+                "phase": "accelerating",
+            }
+        ]
+
+        with patch.object(vercel_app, "kv_configured", return_value=True), \
+             patch.object(
+                 vercel_app,
+                 "_kv_set_ex",
+                 side_effect=lambda key, value, ttl: stored.update({key: value}),
+             ), \
+             patch.object(vercel_app, "_kv_command", return_value="OK"):
+            response = self._sync(payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["rotation"], 1)
+        body = json.loads(stored["quant:day:2026-12-05"])
+        self.assertEqual(body["rotation"][0]["sector"], "机器人")
+
     def test_series_filters_by_code(self) -> None:
         stored = {"quant:day:2026-12-05": json.dumps(PAYLOAD, ensure_ascii=False)}
 

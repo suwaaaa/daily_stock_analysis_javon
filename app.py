@@ -397,6 +397,7 @@ def save_quant_snapshot(payload: Dict[str, Any]) -> Dict[str, Any]:
     trade_date = str(payload.get("trade_date") or "").strip()[:10]
     factors = payload.get("factors")
     forecasts = payload.get("forecasts")
+    rotation = payload.get("rotation")
     if not trade_date or not isinstance(factors, list):
         raise ValueError("trade_date and factors are required")
     try:
@@ -410,6 +411,7 @@ def save_quant_snapshot(payload: Dict[str, Any]) -> Dict[str, Any]:
             "commit": payload.get("commit"),
             "factors": factors,
             "forecasts": forecasts if isinstance(forecasts, list) else [],
+            "rotation": rotation if isinstance(rotation, list) else [],
         },
         ensure_ascii=False,
     )
@@ -417,7 +419,12 @@ def save_quant_snapshot(payload: Dict[str, Any]) -> Dict[str, Any]:
     score = datetime.strptime(trade_date, "%Y-%m-%d").toordinal()
     _kv_command(["ZADD", _QUANT_INDEX_KEY, str(score), trade_date])
     _kv_command(["ZREMRANGEBYRANK", _QUANT_INDEX_KEY, "0", str(-(_QUANT_MAX_DAYS + 1))])
-    return {"trade_date": trade_date, "factors": len(factors), "forecasts": len(forecasts or [])}
+    return {
+        "trade_date": trade_date,
+        "factors": len(factors),
+        "forecasts": len(forecasts or []),
+        "rotation": len(rotation) if isinstance(rotation, list) else 0,
+    }
 
 
 def load_quant_series(code: str, limit: int = 60) -> List[Dict[str, Any]]:
@@ -944,6 +951,34 @@ def load_latest_quant_snapshot() -> Tuple[str, List[Dict[str, Any]]]:
     return day, factors
 
 
+_PHASE_LABELS = {
+    "accelerating": "加速",
+    "fading": "退潮",
+    "accumulating": "蓄势",
+    "diverging": "分歧",
+}
+
+
+def load_latest_rotation() -> List[Dict[str, Any]]:
+    """Return the sector rotation rows stored with the newest quant snapshot."""
+    if not kv_configured():
+        return []
+    days = _kv_command(["ZREVRANGE", _QUANT_INDEX_KEY, "0", "0"]) or []
+    day = next((item for item in days if isinstance(item, str) and item), "")
+    if not day:
+        return []
+    raw = _kv_get(f"{_QUANT_DAY_PREFIX}{day}")
+    if not raw:
+        return []
+    try:
+        snapshot = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    rows = [item for item in snapshot.get("rotation") or [] if isinstance(item, dict)]
+    rows.sort(key=lambda item: item.get("rank") if isinstance(item.get("rank"), int) else 999)
+    return rows
+
+
 def _holdings_rows_html(
     holdings: List[Dict[str, Any]], factors: Dict[str, Dict[str, Any]]
 ) -> str:
@@ -983,6 +1018,25 @@ def _quant_rows_html(factors: List[Dict[str, Any]]) -> str:
             "</tr>"
         )
     return "".join(rows)
+
+
+def _rotation_rows_html(rows: List[Dict[str, Any]]) -> str:
+    cells: List[str] = []
+    for item in rows:
+        phase = str(item.get("phase") or "").strip()
+        change = item.get("rank_change")
+        change_text = "-" if change is None else f"{int(change):+d}"
+        cells.append(
+            "<tr>"
+            f"<td>{_fmt(item.get('sector'))}</td>"
+            f"<td>{_fmt(item.get('pct_1d'), '%')}</td>"
+            f"<td>{_fmt(item.get('pct_5d'), '%')}</td>"
+            f"<td>{_fmt(item.get('net_inflow_yi'))}</td>"
+            f"<td>{change_text}</td>"
+            f"<td>{html.escape(_PHASE_LABELS.get(phase, phase))}</td>"
+            "</tr>"
+        )
+    return "".join(cells)
 
 
 def _run_score(run: Dict[str, Any]) -> Optional[float]:
@@ -1036,7 +1090,9 @@ def _render_overview_page(
     trade_date: str,
     factors: List[Dict[str, Any]],
     runs: List[Dict[str, Any]],
+    rotation: Optional[List[Dict[str, Any]]] = None,
 ) -> str:
+    rotation = rotation or []
     items = list((holdings or {}).get("holdings") or [])
     factors_by_code = {str(item.get("code") or ""): item for item in factors}
     if items:
@@ -1064,9 +1120,21 @@ def _render_overview_page(
             "<p class='empty'>还没有量化快照。运行 <code>python main.py --quant</code>，"
             "或触发 <code>POST /api/quant/run</code> 并同步后出现。</p>"
         )
+    if rotation:
+        rotation_block = (
+            "<div class='wrap'><table><thead><tr>"
+            "<th>板块</th><th>1日</th><th>5日</th><th>5日主力净流入(亿)</th>"
+            "<th>排名变化</th><th>相位</th>"
+            "</tr></thead><tbody>"
+            f"{_rotation_rows_html(rotation[:30])}</tbody></table></div>"
+        )
+    else:
+        rotation_block = (
+            "<p class='empty'>还没有板块轮动快照。运行 "
+            "<code>python main.py --sector-rotation</code> 后再同步归档。</p>"
+        )
     if runs:
-        trend_rows = "".join(
-            "<tr>"
+        trend_rows = "".join(            "<tr>"
             f"<td>{(run.get('generated_at') or '')[:16].replace('T', ' ')}</td>"
             f"<td>#{_fmt(run.get('run_number'))}</td>"
             f"<td>{_fmt(len(run.get('records') or []))}</td>"
@@ -1096,12 +1164,15 @@ def _render_overview_page(
 <div class='cards'>
 <div class='card'><div class='k'>持仓</div><div class='v'>{len(items)} 只</div><div class='k'>快照 {html.escape(as_of)}</div></div>
 <div class='card'><div class='k'>量化因子</div><div class='v'>{len(factors)} 只</div><div class='k'>快照 {html.escape(quant_as_of)}</div></div>
+<div class='card'><div class='k'>板块轮动</div><div class='v'>{len(rotation)} 个板块</div><div class='k'>快照 {html.escape(quant_as_of)}</div></div>
 <div class='card'><div class='k'>历史归档</div><div class='v'>{len(runs)} 次</div><div class='k'>最近 20 次</div></div>
 </div>
 <h2>持仓</h2>
 {holdings_block}
 <h2>量化因子</h2>
 {quant_block}
+<h2>板块轮动</h2>
+{rotation_block}
 <h2>历史趋势</h2>
 {trend_block}
 <p class='meta'>显示 “-” 表示该指标本次不可用，不会用 0 或估算值代替。</p>
@@ -1116,7 +1187,13 @@ def overview_page(request: Request) -> HTMLResponse:
         raise HTTPException(status_code=503, detail="KV is not configured")
     trade_date, factors = load_latest_quant_snapshot()
     response = HTMLResponse(
-        _render_overview_page(load_holdings(), trade_date, factors, load_history_runs(20))
+        _render_overview_page(
+            load_holdings(),
+            trade_date,
+            factors,
+            load_history_runs(20),
+            load_latest_rotation(),
+        )
     )
     token = request.query_params.get("token", "")
     if token:

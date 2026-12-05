@@ -1,0 +1,216 @@
+# -*- coding: utf-8 -*-
+"""A-share sector rotation snapshot.
+
+The daily analysis already talks about sector flow as free text, but there is no
+stored series to reason about rotation across days. This module is the manual
+entry point (``main.py --sector-rotation``) that reads one day of sector board
+performance plus sector fund flow, ranks the boards, derives a simple phase
+label from the change against the previous snapshot, and persists the result in
+``sector_rotation_daily``.
+
+Everything is best-effort: a missing data source raises
+:class:`RotationUnavailable` so callers can print a clear message instead of
+writing zeros, and persistence failures never break the CLI.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
+
+from src.repositories.quant_history_repo import QuantHistoryRepository, parse_trade_date
+
+logger = logging.getLogger(__name__)
+
+#: Phase codes kept stable and English; the UI/report layer maps them to labels.
+PHASE_ACCELERATING = "accelerating"
+PHASE_FADING = "fading"
+PHASE_ACCUMULATING = "accumulating"
+PHASE_DIVERGING = "diverging"
+
+#: A rank move of at least this many places counts as a real rotation shift.
+PHASE_RANK_SHIFT = 3
+
+
+class RotationUnavailable(RuntimeError):
+    """Raised when no sector data source could be read."""
+
+
+def _as_float(value: Any) -> Optional[float]:
+    try:
+        if value is None or value == "":
+            return None
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number:  # NaN
+        return None
+    return number
+
+
+def _pick_column(columns: Sequence[str], *needles: str) -> Optional[str]:
+    lowered = {str(column): str(column) for column in columns}
+    for column in lowered:
+        if all(needle in column for needle in needles):
+            return column
+    return None
+
+
+def default_fetch_sector_rows() -> List[Dict[str, Any]]:
+    """Read one day of sector performance and fund flow from AkShare.
+
+    Returns rows shaped as ``{"sector", "pct_1d", "pct_5d", "pct_20d",
+    "net_inflow_yi"}``; unsupported fields stay ``None`` rather than ``0``.
+    """
+    try:
+        import akshare as ak
+    except Exception as exc:  # pragma: no cover - dependency guard
+        raise RotationUnavailable(f"AkShare is not available: {exc}") from exc
+
+    rows: Dict[str, Dict[str, Any]] = {}
+    source_count = 0
+
+    try:
+        board = ak.stock_board_industry_name_em()
+    except Exception as exc:
+        logger.warning("Sector board fetch failed: %s", exc)
+        board = None
+
+    if board is not None and not getattr(board, "empty", True):
+        columns = list(board.columns)
+        name_col = _pick_column(columns, "板块名称") or _pick_column(columns, "名称")
+        pct_col = _pick_column(columns, "涨跌幅")
+        if name_col and pct_col:
+            source_count += 1
+            for _, row in board.iterrows():
+                name = str(row.get(name_col) or "").strip()
+                if not name:
+                    continue
+                rows[name] = {"sector": name, "pct_1d": _as_float(row.get(pct_col))}
+
+    for indicator, key in (("5日", "pct_5d"), ("10日", "pct_20d")):
+        try:
+            flow = ak.stock_sector_fund_flow_rank(indicator=indicator, sector_type="行业资金流")
+        except Exception as exc:
+            logger.warning("Sector fund flow fetch failed (%s): %s", indicator, exc)
+            continue
+        if flow is None or getattr(flow, "empty", True):
+            continue
+        columns = list(flow.columns)
+        name_col = _pick_column(columns, "名称") or _pick_column(columns, "板块名称")
+        pct_col = _pick_column(columns, f"{indicator}涨跌幅")
+        inflow_col = _pick_column(columns, "主力净流入", "净额")
+        if not name_col:
+            continue
+        source_count += 1
+        for _, row in flow.iterrows():
+            name = str(row.get(name_col) or "").strip()
+            if not name:
+                continue
+            entry = rows.setdefault(name, {"sector": name, "pct_1d": None})
+            if pct_col and entry.get(key) is None:
+                entry[key] = _as_float(row.get(pct_col))
+            if indicator == "5日" and inflow_col and entry.get("net_inflow_yi") is None:
+                inflow = _as_float(row.get(inflow_col))
+                # AkShare reports yuan; the stored series uses 亿元.
+                entry["net_inflow_yi"] = inflow / 1e8 if inflow is not None else None
+
+    if not source_count or not rows:
+        raise RotationUnavailable("No sector data source returned rows")
+    return list(rows.values())
+
+
+def _momentum(row: Dict[str, Any]) -> float:
+    """Blend of the 5-day and 1-day moves; missing legs fall back to the other."""
+    pct_5d = _as_float(row.get("pct_5d"))
+    pct_1d = _as_float(row.get("pct_1d"))
+    if pct_5d is not None and pct_1d is not None:
+        return 0.7 * pct_5d + 0.3 * pct_1d
+    if pct_5d is not None:
+        return pct_5d
+    if pct_1d is not None:
+        return pct_1d
+    return 0.0
+
+
+def compute_rotation(
+    rows: Iterable[Dict[str, Any]],
+    previous_ranks: Optional[Dict[str, int]] = None,
+) -> List[Dict[str, Any]]:
+    """Rank sectors by momentum and label each phase against the last snapshot."""
+    prepared: List[Dict[str, Any]] = []
+    for row in rows:
+        sector = str(row.get("sector") or "").strip()
+        if not sector:
+            continue
+        item = {
+            "sector": sector[:64],
+            "pct_1d": _as_float(row.get("pct_1d")),
+            "pct_5d": _as_float(row.get("pct_5d")),
+            "pct_20d": _as_float(row.get("pct_20d")),
+            "net_inflow_yi": _as_float(row.get("net_inflow_yi")),
+        }
+        item["momentum"] = _momentum(item)
+        prepared.append(item)
+
+    prepared.sort(key=lambda item: item["momentum"], reverse=True)
+    previous = previous_ranks or {}
+    for index, item in enumerate(prepared, start=1):
+        item["rank"] = index
+        prev = previous.get(item["sector"])
+        item["rank_prev"] = prev
+        if prev is None:
+            item["rank_change"] = None
+            item["phase"] = PHASE_DIVERGING if item["momentum"] <= 0 else PHASE_ACCUMULATING
+            continue
+        change = prev - index  # positive means it climbed the table
+        item["rank_change"] = change
+        pct_5d = item["pct_5d"] or 0.0
+        inflow = item["net_inflow_yi"]
+        if change >= PHASE_RANK_SHIFT and pct_5d > 0:
+            item["phase"] = PHASE_ACCELERATING
+        elif change <= -PHASE_RANK_SHIFT and pct_5d < 0:
+            item["phase"] = PHASE_FADING
+        elif inflow is not None and inflow > 0 and (item["pct_1d"] or 0) <= 0:
+            item["phase"] = PHASE_ACCUMULATING
+        else:
+            item["phase"] = PHASE_DIVERGING
+    return prepared
+
+
+def run_sector_rotation(
+    *,
+    as_of: Optional[str] = None,
+    repo: Optional[QuantHistoryRepository] = None,
+    fetcher: Optional[Callable[[], List[Dict[str, Any]]]] = None,
+) -> Dict[str, Any]:
+    """Collect, rank and persist one rotation snapshot.
+
+    Raises :class:`RotationUnavailable` when no source can be read; callers are
+    expected to surface that as "data unavailable" rather than fabricate rows.
+    """
+    repository = repo or QuantHistoryRepository()
+    trade_date = parse_trade_date(as_of) or date.today()
+    raw_rows = (fetcher or default_fetch_sector_rows)()
+    previous = {
+        str(item.get("sector")): int(item["rank"])
+        for item in repository.rotation_before(trade_date)
+        if isinstance(item, dict) and item.get("rank") is not None
+    }
+
+    ranked = compute_rotation(raw_rows, previous)
+    written = repository.upsert_sector_rotation(trade_date, ranked)
+    stats = {
+        "trade_date": trade_date.strftime("%Y-%m-%d"),
+        "sectors": len(ranked),
+        "written": written,
+        "top": ranked[0]["sector"] if ranked else None,
+        "bottom": ranked[-1]["sector"] if ranked else None,
+        "available": written > 0,
+    }
+    logger.info(
+        "Sector rotation completed: date=%s sectors=%s written=%s",
+        stats["trade_date"], stats["sectors"], stats["written"],
+    )
+    return stats

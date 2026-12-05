@@ -321,6 +321,8 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
   python main.py --schedule         # 启用定时任务模式
   python main.py --market-review    # 仅运行大盘复盘
   python main.py --etf-rotation     # ETF 轮动：最新信号 + 规则回测报告
+  python main.py --quant            # 量化因子历史回填 + 到期展望结算（手动）
+  python main.py --sector-rotation  # 板块轮动快照：涨跌 + 5 日主力资金流（手动）
         '''
     )
 
@@ -518,6 +520,12 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
         '--quant-settle-only',
         action='store_true',
         help='仅结算已到期的展望（不重算因子序列）'
+    )
+
+    parser.add_argument(
+        '--sector-rotation',
+        action='store_true',
+        help='抓取当日 A 股行业板块涨跌与资金流，落库板块轮动快照（不调用 LLM，不发送推送）'
     )
 
     return parser.parse_args(argv)
@@ -2219,6 +2227,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                     stats.get('codes'), stats.get('series_written'), stats.get('series_skipped'),
                     stats.get('settled'), stats.get('errors'),
                 )
+            return 0
+
+        # 模式0.55: 板块轮动手动快照（不调用 LLM，不发送推送）
+        if getattr(args, 'sector_rotation', False):
+            logger.info("Mode: Sector rotation snapshot")
+            from src.services.sector_rotation_service import (
+                RotationUnavailable,
+                run_sector_rotation,
+            )
+
+            try:
+                stats = run_sector_rotation()
+            except RotationUnavailable as exc:
+                logger.warning("Sector rotation unavailable: %s", exc)
+                return 1
+            logger.info(
+                "Sector rotation completed: date=%s sectors=%s written=%s",
+                stats.get('trade_date'), stats.get('sectors'), stats.get('written'),
+            )
             return 0
 
         # 模式1: 仅大盘复盘

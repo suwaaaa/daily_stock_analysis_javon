@@ -44,6 +44,17 @@ QUANT_FIELDS = (
     "composite_score",
 )
 
+ROTATION_FIELDS = (
+    "pct_1d",
+    "pct_5d",
+    "pct_20d",
+    "net_inflow_yi",
+    "rank",
+    "rank_prev",
+    "rank_change",
+    "phase",
+)
+
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="导出量化因子历史并推送到 Vercel 归档")
@@ -86,7 +97,11 @@ def _load_snapshot(target_date: str, days: int, limit: int) -> Dict[str, Any]:
 
     repo = QuantHistoryRepository()
     with repo.db.session_scope() as session:
-        from src.storage import OutlookForecastRecord, QuantFactorDailyRecord
+        from src.storage import (
+            OutlookForecastRecord,
+            QuantFactorDailyRecord,
+            SectorRotationDailyRecord,
+        )
 
         date_query = session.query(QuantFactorDailyRecord.trade_date)
         if target_date:
@@ -152,7 +167,38 @@ def _load_snapshot(target_date: str, days: int, limit: int) -> Dict[str, Any]:
             "days": days,
             "factors": factors,
             "forecasts": forecasts,
+            "rotation": _rotation_rows(session, SectorRotationDailyRecord, day),
         }
+
+
+def _rotation_rows(session: Any, record: Any, day: Any) -> List[Dict[str, Any]]:
+    """Read the sector rotation snapshot for *day* (empty when not collected)."""
+    try:
+        rows = (
+            session.query(record)
+            .filter(record.trade_date == day)
+            .order_by(record.rank.asc())
+            .limit(200)
+            .all()
+        )
+    except Exception:  # pragma: no cover - table missing in older databases
+        return []
+    payload: List[Dict[str, Any]] = []
+    for row in rows:
+        item: Dict[str, Any] = {
+            "sector": row.sector,
+            "trade_date": row.trade_date.strftime("%Y-%m-%d"),
+        }
+        for field in ROTATION_FIELDS:
+            value = getattr(row, field, None)
+            if field == "phase":
+                item[field] = value
+            elif field in ("rank", "rank_prev", "rank_change"):
+                item[field] = int(value) if value is not None else None
+            else:
+                item[field] = _round(value)
+        payload.append(item)
+    return payload
 
 
 def build_payload(snapshot: Dict[str, Any], *, commit: str = "") -> Dict[str, Any]:
@@ -162,6 +208,7 @@ def build_payload(snapshot: Dict[str, Any], *, commit: str = "") -> Dict[str, An
         "commit": commit,
         "factors": snapshot.get("factors") or [],
         "forecasts": snapshot.get("forecasts") or [],
+        "rotation": snapshot.get("rotation") or [],
     }
 
 

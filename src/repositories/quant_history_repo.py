@@ -216,6 +216,32 @@ class QuantHistoryRepository:
             logger.warning("Failed to read sector rotation: %s", exc)
             return []
 
+    def rotation_before(self, trade_date: Any) -> List[Dict[str, Any]]:
+        """Return the snapshot of the newest day strictly before *trade_date*."""
+        day = parse_trade_date(trade_date)
+        if day is None:
+            return []
+        try:
+            with self.db.session_scope() as session:
+                newest = (
+                    session.query(SectorRotationDailyRecord.trade_date)
+                    .filter(SectorRotationDailyRecord.trade_date < day)
+                    .order_by(SectorRotationDailyRecord.trade_date.desc())
+                    .first()
+                )
+                if newest is None:
+                    return []
+                rows = (
+                    session.query(SectorRotationDailyRecord)
+                    .filter(SectorRotationDailyRecord.trade_date == newest[0])
+                    .order_by(SectorRotationDailyRecord.rank.asc())
+                    .all()
+                )
+                return [self._row_to_dict(row) for row in rows]
+        except Exception as exc:  # pragma: no cover - defensive fail-open
+            logger.warning("Failed to read previous sector rotation: %s", exc)
+            return []
+
     # ---------------------------------------------------------------- outlook
     def save_forecast(
         self,
