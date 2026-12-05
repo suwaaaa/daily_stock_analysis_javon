@@ -688,6 +688,37 @@ def _resolve_portfolio_stock_codes(args: argparse.Namespace) -> Optional[List[st
     return stock_codes
 
 
+def _merge_held_symbols_into_targets(
+    effective_codes: List[str],
+    analysis_targets: Optional[List[Optional[AnalysisTarget]]],
+    portfolio_context_by_code: Optional[Dict[str, Dict[str, Any]]],
+) -> Tuple[List[str], Optional[List[Optional[AnalysisTarget]]], List[str]]:
+    """Append held symbols that are missing from the run's analysis targets.
+
+    Returns ``(codes, targets, added)``. When structured targets exist they are
+    padded with ``None`` so the two lists stay aligned (a held symbol has no
+    structured target of its own and falls back to the stock path).
+    """
+    if not portfolio_context_by_code:
+        return effective_codes, analysis_targets, []
+
+    extra_codes = [
+        held_code
+        for held_code in portfolio_context_by_code
+        if held_code not in effective_codes
+    ]
+    if not extra_codes:
+        return effective_codes, analysis_targets, []
+
+    merged_codes = list(effective_codes) + extra_codes
+    merged_targets = (
+        list(analysis_targets) + [None] * len(extra_codes)
+        if analysis_targets is not None
+        else None
+    )
+    return merged_codes, merged_targets, extra_codes
+
+
 def _resolve_daily_portfolio_contexts(
     args: argparse.Namespace,
     *,
@@ -1074,14 +1105,13 @@ def run_full_analysis(
             args,
             stock_codes=effective_codes,
         )
-        if portfolio_context_by_code and analysis_targets is None:
-            extra_codes = [
-                held_code
-                for held_code in portfolio_context_by_code
-                if held_code not in effective_codes
-            ]
+        if portfolio_context_by_code:
+            effective_codes, analysis_targets, extra_codes = _merge_held_symbols_into_targets(
+                effective_codes,
+                analysis_targets,
+                portfolio_context_by_code,
+            )
             if extra_codes:
-                effective_codes = list(effective_codes) + extra_codes
                 logger.info(
                     "Holdings added %d held symbol(s) to this run's analysis targets",
                     len(extra_codes),

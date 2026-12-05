@@ -137,5 +137,118 @@ class DispatchedHoldingsPayloadTest(unittest.TestCase):
         service_cls.assert_not_called()
 
 
+class HoldingsTargetMergeTest(unittest.TestCase):
+    def test_appends_held_symbols_without_structured_targets(self) -> None:
+        from main import _merge_held_symbols_into_targets
+
+        codes, targets, added = _merge_held_symbols_into_targets(
+            ["601991", "600515"], None, {"600519": {"quantity": 100}, "601991": {}}
+        )
+
+        self.assertEqual(codes, ["601991", "600515", "600519"])
+        self.assertIsNone(targets)
+        self.assertEqual(added, ["600519"])
+
+    def test_keeps_targets_aligned_when_structured_targets_exist(self) -> None:
+        from main import _merge_held_symbols_into_targets
+
+        existing = ["sh000016"]
+        target = object()
+        codes, targets, added = _merge_held_symbols_into_targets(
+            existing, [target], {"600519": {"quantity": 100}}
+        )
+
+        self.assertEqual(codes, ["sh000016", "600519"])
+        self.assertEqual(len(targets), 2)
+        self.assertIs(targets[0], target)
+        self.assertIsNone(targets[1])
+        self.assertEqual(added, ["600519"])
+
+    def test_no_change_when_holdings_already_covered(self) -> None:
+        from main import _merge_held_symbols_into_targets
+
+        codes, targets, added = _merge_held_symbols_into_targets(
+            ["600519"], ["t"], {"600519": {"quantity": 100}}
+        )
+
+        self.assertEqual(codes, ["600519"])
+        self.assertEqual(targets, ["t"])
+        self.assertEqual(added, [])
+
+
+class PositionSummaryInjectionTest(unittest.TestCase):
+    def _pipeline(self):
+        return object.__new__(StockAnalysisPipeline)
+
+    def test_summary_prepended_with_real_numbers(self) -> None:
+        from types import SimpleNamespace
+
+        result = SimpleNamespace(dashboard={"core_conclusion": {}})
+        self._pipeline()._apply_portfolio_position_summary(
+            result,
+            portfolio_context={"quantity": 100, "avg_cost": 1400.0},
+            realtime_quote=SimpleNamespace(price=1485.0),
+            report_language="zh",
+        )
+
+        advice = result.dashboard["core_conclusion"]["position_advice"]["has_position"]
+        self.assertIn("持仓100股", advice)
+        self.assertIn("成本1400.00", advice)
+        self.assertIn("现价1485.00", advice)
+        self.assertIn("+8500.00", advice)
+        self.assertIn("+6.07%", advice)
+
+    def test_summary_keeps_model_advice_after_it(self) -> None:
+        from types import SimpleNamespace
+
+        result = SimpleNamespace(
+            dashboard={"core_conclusion": {"position_advice": {"has_position": "模型建议"}}}
+        )
+        self._pipeline()._apply_portfolio_position_summary(
+            result,
+            portfolio_context={"quantity": 200, "avg_cost": 10.0},
+            realtime_quote=SimpleNamespace(price=9.0),
+            report_language="en",
+        )
+
+        advice = result.dashboard["core_conclusion"]["position_advice"]["has_position"]
+        self.assertTrue(advice.startswith("Holding 200 at cost 10.00"))
+        self.assertIn("模型建议", advice)
+        self.assertIn("-200.00", advice)
+
+    def test_falls_back_to_daily_close_when_quote_is_missing(self) -> None:
+        from types import SimpleNamespace
+
+        result = SimpleNamespace(dashboard={})
+        self._pipeline()._apply_portfolio_position_summary(
+            result,
+            portfolio_context={"quantity": 100, "avg_cost": 1400.0},
+            realtime_quote=None,
+            report_language="zh",
+            fallback_price=1450.0,
+        )
+
+        advice = result.dashboard["core_conclusion"]["position_advice"]["has_position"]
+        self.assertIn("现价1450.00", advice)
+        self.assertIn("+5000.00", advice)
+
+    def test_skips_without_price_or_quantity(self) -> None:
+        from types import SimpleNamespace
+
+        result = SimpleNamespace(dashboard={})
+        pipeline = self._pipeline()
+
+        pipeline._apply_portfolio_position_summary(
+            result, portfolio_context={"quantity": 100, "avg_cost": 1400.0},
+            realtime_quote=None, report_language="zh",
+        )
+        pipeline._apply_portfolio_position_summary(
+            result, portfolio_context={"quantity": 0, "avg_cost": 1400.0},
+            realtime_quote=SimpleNamespace(price=1485.0), report_language="zh",
+        )
+
+        self.assertNotIn("position_advice", result.dashboard.get("core_conclusion", {}))
+
+
 if __name__ == "__main__":
     unittest.main()

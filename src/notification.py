@@ -1835,7 +1835,7 @@ class NotificationService(
                     if no_pos:
                         lines.append(f"🆕 {labels['no_position_label']}: {no_pos[:50]}")
                     if has_pos:
-                        lines.append(f"💼 {labels['has_position_label']}: {has_pos[:50]}")
+                        lines.append(f"💼 {labels['has_position_label']}: {has_pos[:120]}")
                     lines.append("")
 
                 # 多策略综合

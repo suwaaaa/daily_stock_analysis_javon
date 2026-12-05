@@ -648,6 +648,76 @@ class StockAnalysisPipeline:
         context = getattr(self, "portfolio_context", None)
         return context if isinstance(context, dict) else None
 
+    def _apply_portfolio_position_summary(
+        self,
+        result: Any,
+        *,
+        portfolio_context: Optional[Dict[str, Any]],
+        realtime_quote: Any,
+        report_language: str,
+        fallback_price: Optional[float] = None,
+    ) -> None:
+        """Guarantee the report shows the user's real holding numbers.
+
+        The prompt already carries quantity/cost/PnL, but the model may still
+        fall back to generic wording. This deterministic summary is prepended to
+        the report's ``has_position`` advice so the cost basis and unrealized
+        PnL always appear, whatever the model decides to say.
+        """
+        if result is None or not isinstance(portfolio_context, dict):
+            return
+        try:
+            quantity = float(portfolio_context.get("quantity") or 0)
+            avg_cost = float(portfolio_context.get("avg_cost") or 0)
+        except (TypeError, ValueError):
+            return
+        if quantity <= 0 or avg_cost <= 0:
+            return
+
+        price: Optional[float] = None
+        raw_price = getattr(realtime_quote, "price", None)
+        try:
+            candidate = float(raw_price) if raw_price is not None else 0.0
+        except (TypeError, ValueError):
+            candidate = 0.0
+        if candidate > 0:
+            price = candidate
+        if price is None and fallback_price is not None:
+            try:
+                fallback = float(fallback_price)
+            except (TypeError, ValueError):
+                fallback = 0.0
+            if fallback > 0:
+                price = fallback
+        if price is None:
+            return
+
+        pnl = (price - avg_cost) * quantity
+        pnl_pct = (price / avg_cost - 1.0) * 100.0
+        if normalize_report_language(report_language) == "zh":
+            summary = (
+                f"持仓{quantity:g}股 成本{avg_cost:.2f} 现价{price:.2f} "
+                f"浮盈{pnl:+.2f}({pnl_pct:+.2f}%)"
+            )
+        else:
+            summary = (
+                f"Holding {quantity:g} at cost {avg_cost:.2f}, last {price:.2f}, "
+                f"PnL {pnl:+.2f} ({pnl_pct:+.2f}%)"
+            )
+
+        dashboard = result.dashboard if isinstance(result.dashboard, dict) else {}
+        result.dashboard = dashboard
+        core = dashboard.get("core_conclusion")
+        if not isinstance(core, dict):
+            core = {}
+            dashboard["core_conclusion"] = core
+        advice = core.get("position_advice")
+        if not isinstance(advice, dict):
+            advice = {}
+            core["position_advice"] = advice
+        existing = str(advice.get("has_position") or "").strip()
+        advice["has_position"] = f"{summary}。{existing}" if existing else summary
+
     def analyze_stock(
         self,
         code: str,
@@ -1131,6 +1201,15 @@ class StockAnalysisPipeline:
                         news_result_count,
                         social_evidence_context,
                         persisted_intelligence_context,
+                    )
+                    self._apply_portfolio_position_summary(
+                        result,
+                        portfolio_context=portfolio_context,
+                        realtime_quote=realtime_quote,
+                        report_language=report_language,
+                        fallback_price=(enhanced_context.get("today") or {}).get("close")
+                        if isinstance(enhanced_context, dict)
+                        else None,
                     )
                 record_llm_run(
                     success=bool(result and getattr(result, "success", True)),
