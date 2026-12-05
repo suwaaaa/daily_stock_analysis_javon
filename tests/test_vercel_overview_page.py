@@ -228,6 +228,23 @@ class OverviewPageTest(unittest.TestCase):
             rows = self._load_latest_rotation()
         self.assertEqual([item["sector"] for item in rows], ["机器人", "白酒"])
 
+    def test_shows_metric_legend_and_localized_regime(self) -> None:
+        factors = [dict(FACTORS[0], quant_regime="trending_bearish")]
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "load_holdings", return_value=HOLDINGS),
+            patch.object(
+                vercel_app, "load_latest_quant_snapshot", return_value=("2026-12-05", factors)
+            ),
+            patch.object(vercel_app, "load_history_runs", return_value=[]),
+            patch.object(vercel_app, "load_rotation_snapshot", return_value=("", [])),
+        ):
+            response = self.client.get(f"/overview?token={VIEW_TOKEN}")
+        body = response.text
+        self.assertIn("指标说明", body)
+        self.assertIn("趋势走弱", body)
+        self.assertIn("title='trending_bearish'", body)
+
     def test_load_latest_quant_snapshot_reads_newest_day(self) -> None:
         snapshot = json.dumps({"trade_date": "2026-12-05", "factors": FACTORS})
         with (

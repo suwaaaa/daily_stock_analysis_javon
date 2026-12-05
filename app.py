@@ -986,6 +986,27 @@ def load_latest_quant_snapshot() -> Tuple[str, List[Dict[str, Any]]]:
     return day, factors
 
 
+_REGIME_LABELS = {
+    "trending_bullish": "趋势走强",
+    "trending_bearish": "趋势走弱",
+    "volatility_squeeze": "波动收敛",
+    "oversold_rebound": "超跌反弹",
+    "overbought_extension": "超买延伸",
+    "range_bound": "区间震荡",
+    "insufficient_data": "数据不足",
+}
+
+
+def _regime_text(value: Any) -> str:
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "-"
+    label = _REGIME_LABELS.get(raw.lower())
+    if not label:
+        return html.escape(raw)
+    return f"<span title='{html.escape(raw)}'>{label}</span>"
+
+
 _PHASE_LABELS = {
     "accelerating": "加速",
     "fading": "退潮",
@@ -1061,7 +1082,7 @@ def _holdings_rows_html(
             f"<td>{_fmt(item.get('quantity'))}</td>"
             f"<td>{_fmt(item.get('avg_cost', item.get('cost_price')))}</td>"
             f"<td>{_fmt(_score_of(quant))}</td>"
-            f"<td>{_fmt(quant.get('quant_regime'))}</td>"
+            f"<td>{_regime_text(quant.get('quant_regime'))}</td>"
             f"<td>{_fmt(quant.get('dist_from_high_60_pct'), '%')}</td>"
             f"<td>{_fmt(quant.get('max_drawdown_60_pct'), '%')}</td>"
             "</tr>"
@@ -1077,7 +1098,7 @@ def _quant_rows_html(factors: List[Dict[str, Any]]) -> str:
             f"<td>{_fmt(item.get('code'))}</td>"
             f"<td>{_fmt(item.get('close'))}</td>"
             f"<td>{_fmt(_score_of(item))}</td>"
-            f"<td>{_fmt(item.get('quant_regime'))}</td>"
+            f"<td>{_regime_text(item.get('quant_regime'))}</td>"
             f"<td>{_fmt(item.get('atr_pct'), '%')}</td>"
             f"<td>{_fmt(item.get('hv_20_annualized_pct'), '%')}</td>"
             f"<td>{_fmt(item.get('dist_from_high_60_pct'), '%')}</td>"
@@ -1152,6 +1173,26 @@ def _history_trend_svg(runs: List[Dict[str, Any]]) -> str:
         f"<p class='meta'>最近 {len(scores)} 次分析的个股平均情绪评分"
         "（0-100，越高越偏多）</p></div>"
     )
+
+
+_OVERVIEW_LEGEND = """<details class='legend'>
+<summary>指标说明</summary>
+<dl>
+<dt>量化分</dt><dd>0-100 的综合评分，越高越偏多：由趋势、动量、波动与资金类因子加权得到；50 附近为中性，40 以下偏谨慎。</dd>
+<dt>市场状态</dt><dd>量化状态机给出的当前市场结构：趋势走强 / 趋势走弱 / 波动收敛 / 超跌反弹 / 超买延伸 / 区间震荡 / 数据不足。</dd>
+<dt>ATR</dt><dd>平均真实波幅占现价百分比：近 14 日真实波幅均值 ÷ 现价，衡量波动幅度，数值越大波动越剧烈，常作止损距离参考。</dd>
+<dt>年化波动</dt><dd>近 20 个交易日日收益标准差 × √252，换算成年化波动率，用于横向比较不同标的的波动水平。</dd>
+<dt>距60日高</dt><dd>现价相对近 60 日最高价的涨跌幅（负值表示低于高点），衡量距离阶段高点的空间。</dd>
+<dt>20日动量</dt><dd>近 20 个交易日的区间涨跌幅，正值代表中期动量向上。</dd>
+<dt>ADX</dt><dd>平均趋向指数：大于 25 通常表示趋势明确，小于 20 多为震荡；只衡量趋势强度，不区分方向。</dd>
+<dt>1日 / 5日 / 10日</dt><dd>板块在该区间的涨跌幅。5 日、10 日在数据源不提供时，用已入库的连续日快照复利计算；不足对应交易日数或中间缺日时显示 “-”，不跨缺口估算。</dd>
+<dt>5日主力净流入</dt><dd>近 5 日板块主力资金净流入（亿元），仅东方财富数据源提供；按“宁缺勿造”原则，缺失时显示 “-” 而不是 0。</dd>
+<dt>排名变化</dt><dd>与上一份快照相比的排名升降，正数代表排名上升（资金在流入该板块），需要至少两份快照才有值。</dd>
+<dt>相位</dt><dd>轮动阶段：加速（排名跃升且 5 日为正）、退潮（排名下滑且 5 日为负）、蓄势（动量转正但尚未形成趋势）、分歧（其余情形）。</dd>
+<dt>平均评分</dt><dd>当日各条分析记录的个股情绪 / 技术评分均值（0-100），越高越偏多，用来观察整体市场情绪的变化趋势。</dd>
+</dl>
+<p class='meta'>显示 “-” 表示该指标本次不可用，不会用 0 或估算值代替。</p>
+</details>"""
 
 
 def _render_overview_page(
@@ -1231,6 +1272,7 @@ def _render_overview_page(
 {_BASE_CSS}
 </style></head><body>
 <h1>总览 <a class='chip' href='/history'>分析历史</a></h1>
+{_OVERVIEW_LEGEND}
 <div class='cards'>
 <div class='card'><div class='k'>持仓</div><div class='v'>{len(items)} 只</div><div class='k'>快照 {html.escape(as_of)}</div></div>
 <div class='card'><div class='k'>量化因子</div><div class='v'>{len(factors)} 只</div><div class='k'>快照 {html.escape(quant_as_of)}</div></div>
