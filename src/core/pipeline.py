@@ -1202,15 +1202,6 @@ class StockAnalysisPipeline:
                         social_evidence_context,
                         persisted_intelligence_context,
                     )
-                    self._apply_portfolio_position_summary(
-                        result,
-                        portfolio_context=portfolio_context,
-                        realtime_quote=realtime_quote,
-                        report_language=report_language,
-                        fallback_price=(enhanced_context.get("today") or {}).get("close")
-                        if isinstance(enhanced_context, dict)
-                        else None,
-                    )
                 record_llm_run(
                     success=bool(result and getattr(result, "success", True)),
                     model=getattr(result, "model_used", None) if result else None,
@@ -1293,6 +1284,19 @@ class StockAnalysisPipeline:
                 if trend_result is not None:
                     sniper_context = {**enhanced_context, "trend_result": self._safe_to_dict(trend_result)}
                 validate_sniper_price_sanity(result, sniper_context)
+                # Applied last: decision guardrails can rewrite position_advice
+                # (generic hold wording), so the concrete holding numbers must
+                # be injected after stabilization to survive into the report.
+                self._apply_portfolio_position_summary(
+                    result,
+                    portfolio_context=portfolio_context,
+                    realtime_quote=realtime_quote,
+                    report_language=getattr(result, "report_language", None)
+                    or getattr(self.config, "report_language", "zh"),
+                    fallback_price=(enhanced_context.get("today") or {}).get("close")
+                    if isinstance(enhanced_context, dict)
+                    else None,
+                )
 
             if result:
                 self._append_daily_data_source(result, context, analysis_target)
@@ -2228,6 +2232,17 @@ class StockAnalysisPipeline:
                         )
                     )
                 validate_sniper_price_sanity(result, initial_context)
+                # Applied last so decision guardrails cannot overwrite the
+                # concrete holding numbers in the final report.
+                self._apply_portfolio_position_summary(
+                    result,
+                    portfolio_context=portfolio_context,
+                    realtime_quote=realtime_quote,
+                    report_language=report_language,
+                    fallback_price=(initial_context.get("today") or {}).get("close")
+                    if isinstance(initial_context, dict)
+                    else None,
+                )
 
             if result:
                 self._append_daily_data_source(
