@@ -28,7 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_PAYLOAD_BYTES = 512 * 1024
 SUMMARY_LIMIT = 600
 
@@ -85,6 +85,33 @@ def _pick_quant(record: Dict[str, Any], dashboard: Dict[str, Any]) -> Dict[str, 
     return {key: quant[key] for key in QUANT_KEYS if quant.get(key) is not None}
 
 
+def _pick_outlook(dashboard: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Compact the deterministic outlook so the archive page can show it.
+
+    ``None`` (not ``{}``) means the run produced no forecast, which the page
+    renders as ``-`` instead of a zeroed scenario.
+    """
+    outlook = dashboard.get("outlook")
+    if not isinstance(outlook, dict) or not outlook:
+        return None
+    probabilities = outlook.get("probabilities")
+    if not isinstance(probabilities, dict):
+        return None
+    picked: Dict[str, Any] = {
+        "horizon_days": outlook.get("horizon_days"),
+        "probabilities": {
+            key: probabilities.get(key) for key in ("up", "flat", "down")
+        },
+        "support": outlook.get("support"),
+        "resistance": outlook.get("resistance"),
+        "trigger": _truncate(outlook.get("trigger"), 160),
+        "invalidation": _truncate(outlook.get("invalidation"), 160),
+        "confidence": outlook.get("confidence"),
+        "model_version": outlook.get("model_version"),
+    }
+    return picked
+
+
 def build_record(row: Any) -> Dict[str, Any]:
     """Convert one AnalysisHistory row into a compact archive record."""
     raw_result = _json_object(getattr(row, "raw_result", None))
@@ -126,6 +153,7 @@ def build_record(row: Any) -> Dict[str, Any]:
             "chip_structure": data.get("chip_structure"),
         },
         "quant": _pick_quant(trend, dashboard),
+        "outlook": _pick_outlook(dashboard),
         "position_advice": _truncate(position_advice.get("has_position"), 300),
     }
 

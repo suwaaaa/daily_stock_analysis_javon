@@ -13,6 +13,7 @@ A股自选股智能分析系统 - 核心分析流水线
 
 import logging
 import inspect
+import os
 import threading
 import time
 from pathlib import Path
@@ -120,6 +121,17 @@ from bot.models import BotMessage
 
 
 logger = logging.getLogger(__name__)
+
+
+def _quant_history_enabled() -> bool:
+    """Whether the daily run also persists the quant history series.
+
+    The series is now filled by the manual ``--quant`` run, so the daily pass
+    stops writing it unless ``QUANT_HISTORY_ENABLED`` says otherwise (kept for
+    deployments that still want today's row appended automatically).
+    """
+    raw = (os.getenv("QUANT_HISTORY_ENABLED") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
 
 
 class _DaemonThreadStockExecutor:
@@ -696,6 +708,82 @@ class StockAnalysisPipeline:
             data_perspective = {}
             dashboard["data_perspective"] = data_perspective
         data_perspective["quant"] = snapshot
+
+    def _persist_quant_daily(self, result: Any, trend_result: Any) -> None:
+        """Store today's factor snapshot so a multi-week series accumulates.
+
+        History is built by the manual ``--quant`` run now; the daily pass only
+        appends when ``QUANT_HISTORY_ENABLED`` is on. Persistence failures are
+        logged and never block the run.
+        """
+        if not _quant_history_enabled():
+            return
+        quant = getattr(trend_result, "quant_factors", None)
+        if not isinstance(quant, dict) or not quant:
+            return
+        if quant.get("sufficient_data") is False:
+            return
+        code = getattr(result, "code", None) or quant.get("code")
+        if not code:
+            return
+        price = getattr(result, "current_price", None) or quant.get("current_price")
+        try:
+            from src.repositories.quant_history_repo import QuantHistoryRepository
+
+            QuantHistoryRepository().upsert_quant_daily(
+                datetime.now().strftime("%Y-%m-%d"),
+                str(code),
+                {**quant, "close": price},
+            )
+        except Exception as exc:  # pragma: no cover - persistence is best-effort
+            logger.debug("Quant daily persistence skipped: %s", exc)
+
+    def _apply_outlook(self, result: Any, trend_result: Any) -> None:
+        """Attach the deterministic one-month scenario outlook to the dashboard.
+
+        The report and the web page both read ``dashboard.outlook``; the stored
+        forecast row is what makes later hit-rate calibration possible.
+        """
+        quant = getattr(trend_result, "quant_factors", None)
+        if not isinstance(quant, dict) or not quant:
+            return
+        if quant.get("sufficient_data") is False:
+            return
+        price = getattr(result, "current_price", None) or quant.get("current_price")
+        language = getattr(result, "report_language", None) or getattr(
+            self.config, "report_language", "zh"
+        )
+        try:
+            from src.services.outlook_service import build_outlook
+
+            outlook = build_outlook(
+                quant,
+                price=price,
+                trade_date=datetime.now().strftime("%Y-%m-%d"),
+                language=normalize_report_language(language),
+            )
+        except Exception as exc:  # pragma: no cover - pure computation guard
+            logger.warning("Outlook computation skipped: %s", exc)
+            return
+        if not isinstance(outlook, dict) or not outlook:
+            return
+        dashboard = result.dashboard if isinstance(result.dashboard, dict) else {}
+        result.dashboard = dashboard
+        dashboard["outlook"] = outlook
+        code = getattr(result, "code", None) or quant.get("code")
+        if not code or not _quant_history_enabled():
+            return
+        try:
+            from src.repositories.quant_history_repo import QuantHistoryRepository
+
+            QuantHistoryRepository().save_forecast(
+                datetime.now().strftime("%Y-%m-%d"),
+                str(code),
+                outlook,
+                ref_close=price,
+            )
+        except Exception as exc:  # pragma: no cover - persistence is best-effort
+            logger.debug("Outlook persistence skipped: %s", exc)
 
     def _apply_portfolio_position_summary(
         self,
@@ -1391,6 +1479,8 @@ class StockAnalysisPipeline:
                     sniper_context = {**enhanced_context, "trend_result": self._safe_to_dict(trend_result)}
                 validate_sniper_price_sanity(result, sniper_context)
                 self._apply_quant_snapshot(result, trend_result)
+                self._persist_quant_daily(result, trend_result)
+                self._apply_outlook(result, trend_result)
                 # Applied last: decision guardrails can rewrite position_advice
                 # (generic hold wording), so the concrete holding numbers must
                 # be injected after stabilization to survive into the report.
@@ -2341,6 +2431,8 @@ class StockAnalysisPipeline:
                     )
                 validate_sniper_price_sanity(result, initial_context)
                 self._apply_quant_snapshot(result, trend_result)
+                self._persist_quant_daily(result, trend_result)
+                self._apply_outlook(result, trend_result)
                 # Applied last so decision guardrails cannot overwrite the
                 # concrete holding numbers in the final report.
                 self._apply_portfolio_position_summary(

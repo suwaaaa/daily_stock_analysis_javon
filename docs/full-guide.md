@@ -2080,9 +2080,9 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 
 GitHub Actions 每次运行都是全新 workspace，`data/stock_analysis.db` 跑完即丢。本方案把当日分析同步到 Vercel 的 Upstash，并提供只读历史页。
 
-- 每日分析结束后，工作流执行 `scripts/export_history_for_archive.py`，把最近 24 小时的 `analysis_history` 压缩成 v1 载荷，POST 到 `/api/history/sync`。
+- 每日分析结束后，工作流执行 `scripts/export_history_for_archive.py`，把最近 24 小时的 `analysis_history` 压缩成 v2 载荷（新增 `outlook` 三情景字段；旧 v1 载荷仍可入库），POST 到 `/api/history/sync`。
 - Vercel 侧写入 Upstash：`history:index`（有序集）+ `history:run:<run_id>`（JSON，180 天 TTL），索引只保留最近 200 次运行。
-- 浏览器访问一次 `https://<域名>/history?token=<HISTORY_VIEW_TOKEN>` 会种下 HttpOnly Cookie；之后直接访问 `/history`。页面支持按运行批次切换、按代码/名称筛选，列包含趋势、评分、建议、均线、量比、筹码、ATR、60 日回撤与持仓行。
+- 浏览器访问一次 `https://<域名>/history?token=<HISTORY_VIEW_TOKEN>` 会种下 HttpOnly Cookie；之后直接访问 `/history`。页面支持按运行批次切换、按代码/名称筛选，列包含趋势、评分、建议、均线、量比、筹码、ATR、60 日回撤、展望与持仓行；页面顶部「指标说明」给出每列口径。
 - 归档失败（网络/额度）不影响分析主流程（`continue-on-error`）。
 
 配置：
@@ -2092,6 +2092,18 @@ GitHub Actions 每次运行都是全新 workspace，`data/stock_analysis.db` 跑
 3. 打开一次带 token 的页面完成 Cookie 初始化。
 
 边界：归档不含新闻正文、提示词或密钥；`analysis_summary` 截断到 600 字；载荷上限 512KB，超出时从最旧记录开始丢弃；持仓行包含你的成本/浮盈，token 泄露等同于泄露持仓视角，请勿分享完整 URL。
+
+### 三情景展望与量化历史持久化
+
+- 展望（`outlook`）在每个标的分析完成后由 `src/services/outlook_service.py` 确定性推导，只用已算好的量化因子，不额外请求数据：输出未来 20 个交易日的偏多 / 震荡 / 偏空概率、支撑、阻力、触发条件与失效条件、置信度（`outlook-v1`）。它进入报告 `dashboard.outlook`、企业微信个股段一行摘要，并随归档写入 `/history` 的「展望」列。
+- 展望是概率与条件，不是点位预测：`sufficient_data` 不足或缺少价格/评分时整段不输出（页面显示 `-`），不做估算填充。
+- 历史序列写入 SQLite：`quant_factor_daily`（每标的每日因子快照）、`sector_rotation_daily`（每日板块动量/资金流/排名）、`outlook_forecasts`（每次展望及其 20 日后实际收盘与命中标记，用于后续校准）。三张表由 `Base.metadata.create_all` 自动创建，按 `(trade_date, key)` 幂等 upsert；分析流程中任一写入失败只记日志，不影响报告产出。
+- 历史序列**不随每日分析写入**（`QUANT_HISTORY_ENABLED=false`，默认关闭）：每日跑批只产出当日报告，序列改由手动触发回填，避免把盘中/跨时点的半日 bar 混进同一条序列。
+- 手动触发有两个入口，二者都只写量化序列、不调用 LLM、不发送推送：
+  - 本地：`python main.py --quant --quant-days 60`（按 `STOCK_LIST` 或 `--stocks` 回填最近 60 个交易日的因子并结算到期展望）；`python main.py --quant --quant-settle-only` 只结算已到期展望。
+  - Vercel：`POST /api/quant/run?token=<CRON_SECRET>` 派发 `mode=quant` 的 GitHub Actions 跑批；跑完由 `scripts/export_quant_for_archive.py` 把当日快照推送到 `POST /api/quant/sync`（Bearer `HISTORY_SYNC_TOKEN`），按 `quant:day:<交易日>` 存 Upstash、`quant:index` 记索引，`GET /api/quant/series?code=600519&token=<HISTORY_VIEW_TOKEN>` 可取回单只标的序列。
+- 结算口径：展望到期后按后续第 `horizon_days` 根日线收盘价计算实际涨跌，±2% 以外分别记为偏多/偏空命中，带内记为震荡命中；结果回填 `outlook_forecasts.settled_close / realized_return_pct / hit`。
+- 显式设置 `QUANT_HISTORY_ENABLED=true` 时，每日分析恢复"追加当日一行"，供仍需要连续日更的部署使用。
 
 ### 相关接口
 

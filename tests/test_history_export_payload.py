@@ -85,6 +85,30 @@ class BuildRecordTest(unittest.TestCase):
         self.assertEqual(record["code"], "600519")
         self.assertEqual(record["quant"], {})
 
+    def test_outlook_is_compacted_into_the_record(self) -> None:
+        raw = json.loads(_row().raw_result)
+        raw["dashboard"]["outlook"] = {
+            "horizon_days": 20,
+            "probabilities": {"up": 0.52, "flat": 0.24, "down": 0.24},
+            "support": 1380.0,
+            "resistance": 1560.0,
+            "trigger": "放量站上 1560" * 40,
+            "invalidation": "跌破 1380",
+            "confidence": "medium",
+            "model_version": "outlook-v1",
+            "language": "zh",
+        }
+        record = exporter.build_record(_row(raw_result=json.dumps(raw, ensure_ascii=False)))
+
+        self.assertEqual(record["outlook"]["probabilities"]["up"], 0.52)
+        self.assertEqual(record["outlook"]["support"], 1380.0)
+        self.assertLessEqual(len(record["outlook"]["trigger"]), 160)
+        self.assertNotIn("language", record["outlook"])
+
+    def test_missing_outlook_becomes_none(self) -> None:
+        record = exporter.build_record(_row())
+        self.assertIsNone(record["outlook"])
+
     def test_payload_shape_is_versioned(self) -> None:
         payload = exporter.build_payload([_row()], run_id="1", run_number="17", commit="abc")
         self.assertEqual(payload["schema_version"], exporter.SCHEMA_VERSION)

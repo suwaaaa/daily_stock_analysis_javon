@@ -1836,9 +1836,9 @@ Limits and caveats:
 
 Each GitHub Actions run starts from a fresh workspace, so `data/stock_analysis.db` disappears with the job. This archive keeps the day's analyses and serves a private history page.
 
-- After the analysis, the workflow runs `scripts/export_history_for_archive.py`, which packs the last 24 hours of `analysis_history` into a v1 payload and POSTs it to `/api/history/sync`.
+- After the analysis, the workflow runs `scripts/export_history_for_archive.py`, which packs the last 24 hours of `analysis_history` into a v2 payload (adds the `outlook` scenarios; v1 payloads stay ingestible) and POSTs it to `/api/history/sync`.
 - Vercel stores `history:index` (sorted set) plus `history:run:<run_id>` (JSON, 180-day TTL) in Upstash and keeps the most recent 200 runs.
-- Open `https://<domain>/history?token=<HISTORY_VIEW_TOKEN>` once to set an HttpOnly cookie; after that plain `/history` works. The page switches between runs and filters by code/name, showing trend, score, advice, MA, volume ratio, chip health, ATR, 60-day drawdown and the holding line.
+- Open `https://<domain>/history?token=<HISTORY_VIEW_TOKEN>` once to set an HttpOnly cookie; after that plain `/history` works. The page switches between runs and filters by code/name, showing trend, score, advice, MA, volume ratio, chip health, ATR, 60-day drawdown, outlook and the holding line; the collapsible legend at the top documents each column.
 - Archive failures never fail the analysis run (`continue-on-error`).
 
 Setup:
@@ -1848,6 +1848,18 @@ Setup:
 3. Open the token URL once to bootstrap the cookie.
 
 Limits: no news bodies, prompts or secrets are archived; `analysis_summary` is truncated to 600 characters; payloads are capped at 512KB (oldest records are dropped first). The holding line contains your cost/PnL, so treat the token as a credential.
+
+### Scenario outlook and quant history persistence
+
+- After each instrument is analysed, `src/services/outlook_service.py` derives the outlook deterministically from the quant factors already computed, with no extra requests: probabilities for up / flat / down over the next 20 trading days, support, resistance, trigger, invalidation and a confidence label (`outlook-v1`). It is published as `dashboard.outlook`, rendered as one WeCom line, and archived into the Outlook column of `/history`.
+- The outlook is probability plus conditions, never a point prediction: with insufficient data or a missing price/score the whole block is omitted (shown as `-`) instead of being estimated.
+- Time series land in SQLite: `quant_factor_daily` (per instrument, per day), `sector_rotation_daily` (per day momentum/inflow/rank), `outlook_forecasts` (every forecast plus its realized close after 20 days for later calibration). Tables are created by `Base.metadata.create_all` and upserted idempotently on `(trade_date, key)`; a failed write only logs and never blocks the report.
+- The series is **no longer written by the daily analysis** (`QUANT_HISTORY_ENABLED=false` by default): the daily run only produces the report for that day, and the series is backfilled on demand so an intraday or re-timed half-day bar cannot leak into the same sequence.
+- Two manual triggers exist; both only fill the quant series, never call the LLM and never send a push:
+  - Local: `python main.py --quant --quant-days 60` backfills the last 60 trading days for `STOCK_LIST` (or `--stocks`) and settles matured forecasts; `python main.py --quant --quant-settle-only` only settles.
+  - Vercel: `POST /api/quant/run?token=<CRON_SECRET>` dispatches the workflow with `mode=quant`; after the run, `scripts/export_quant_for_archive.py` POSTs the day's snapshot to `/api/quant/sync` (Bearer `HISTORY_SYNC_TOKEN`), stored under `quant:day:<trade_date>` with a `quant:index` ZSET, and `GET /api/quant/series?code=600519&token=<HISTORY_VIEW_TOKEN>` reads one instrument back.
+- Settlement uses the close `horizon_days` bars after the forecast date: moves beyond ±2% count as up/down, anything inside the band counts as flat, and the result fills `outlook_forecasts.settled_close / realized_return_pct / hit`.
+- Setting `QUANT_HISTORY_ENABLED=true` restores the old behaviour where the daily analysis appends one row per run.
 
 ### Numeric validation for portfolio events and CSV imports
 

@@ -500,6 +500,26 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help='运行 ETF 轮动：输出最新调仓信号与规则回测报告（不调用 LLM，配置见 ETF_ROTATION_*）'
     )
 
+    # === Quant History (manual run) ===
+    parser.add_argument(
+        '--quant',
+        action='store_true',
+        help='手动回填量化因子历史序列，并结算已到期的一个月展望（不调用 LLM，不发送推送）'
+    )
+
+    parser.add_argument(
+        '--quant-days',
+        type=int,
+        default=60,
+        help='量化回填窗口（交易日数，默认 60）'
+    )
+
+    parser.add_argument(
+        '--quant-settle-only',
+        action='store_true',
+        help='仅结算已到期的展望（不重算因子序列）'
+    )
+
     return parser.parse_args(argv)
 
 
@@ -2169,6 +2189,36 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "ETF rotation completed: as_of=%s target=%s failed=%s",
                 f"{report.as_of:%Y-%m-%d}", report.target_weights, list(report.failed_codes),
             )
+            return 0
+
+        # 模式0.6: 量化历史手动跑批（不调用 LLM，不发送推送）
+        if getattr(args, 'quant', False) or getattr(args, 'quant_settle_only', False):
+            logger.info("Mode: Quant history run")
+            from src.services.quant_run_service import (
+                run_quant_batch,
+                settle_due_forecasts,
+            )
+
+            if getattr(args, 'quant_settle_only', False):
+                settled = settle_due_forecasts()
+                logger.info(
+                    "Outlook settlement completed: settled=%s skipped=%s errors=%s",
+                    settled.get('settled'), settled.get('skipped'), settled.get('errors'),
+                )
+            else:
+                codes = [
+                    item.strip()
+                    for item in str(getattr(args, 'stocks', None) or '').split(',')
+                    if item.strip()
+                ]
+                if not codes:
+                    codes = list(config.stock_list or [])
+                stats = run_quant_batch(codes, days=int(getattr(args, 'quant_days', 60) or 60))
+                logger.info(
+                    "Quant history run completed: codes=%s written=%s skipped=%s settled=%s errors=%s",
+                    stats.get('codes'), stats.get('series_written'), stats.get('series_skipped'),
+                    stats.get('settled'), stats.get('errors'),
+                )
             return 0
 
         # 模式1: 仅大盘复盘

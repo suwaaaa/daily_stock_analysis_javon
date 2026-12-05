@@ -1335,6 +1335,99 @@ class SkillOpinionOutcomeRecord(Base):
     )
 
 
+class QuantFactorDailyRecord(Base):
+    """One day of deterministic quant factors for a single instrument.
+
+    Created additively by ``Base.metadata.create_all`` so an existing database
+    keeps working; every column except the (date, code) key is nullable because
+    short histories legitimately miss individual factors.
+    """
+
+    __tablename__ = 'quant_factor_daily'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    trade_date = Column(Date, nullable=False, index=True)
+    code = Column(String(32), nullable=False, index=True)
+    close = Column(Float, nullable=True)
+    atr_pct = Column(Float, nullable=True)
+    hv_20_annualized_pct = Column(Float, nullable=True)
+    max_drawdown_60_pct = Column(Float, nullable=True)
+    dist_from_high_60_pct = Column(Float, nullable=True)
+    roc_5_pct = Column(Float, nullable=True)
+    roc_20_pct = Column(Float, nullable=True)
+    roc_60_pct = Column(Float, nullable=True)
+    mfi_14 = Column(Float, nullable=True)
+    adx_14 = Column(Float, nullable=True)
+    quant_regime = Column(String(32), nullable=True)
+    composite_score = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('trade_date', 'code', name='uq_quant_factor_daily_date_code'),
+    )
+
+
+class OutlookForecastRecord(Base):
+    """A stored one-month (default 20 trading days) scenario forecast.
+
+    ``settled_*`` columns stay empty until the horizon has elapsed; the
+    settlement step then fills the realized close so hit-rate calibration can
+    be computed later without recomputing history.
+    """
+
+    __tablename__ = 'outlook_forecasts'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    trade_date = Column(Date, nullable=False, index=True)
+    code = Column(String(32), nullable=False, index=True)
+    horizon_days = Column(Integer, nullable=False, default=20)
+    ref_close = Column(Float, nullable=True)
+    prob_up = Column(Float, nullable=True)
+    prob_flat = Column(Float, nullable=True)
+    prob_down = Column(Float, nullable=True)
+    support = Column(Float, nullable=True)
+    resistance = Column(Float, nullable=True)
+    trigger_condition = Column(String(255), nullable=True)
+    invalidation_condition = Column(String(255), nullable=True)
+    confidence = Column(String(16), nullable=True)
+    model_version = Column(String(32), nullable=True)
+    settled_close = Column(Float, nullable=True)
+    realized_return_pct = Column(Float, nullable=True)
+    hit = Column(Boolean, nullable=True)
+    settled_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            'trade_date', 'code', 'horizon_days',
+            name='uq_outlook_forecast_date_code_horizon',
+        ),
+    )
+
+
+class SectorRotationDailyRecord(Base):
+    """One day of A-share sector rotation readings."""
+
+    __tablename__ = 'sector_rotation_daily'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    trade_date = Column(Date, nullable=False, index=True)
+    sector = Column(String(64), nullable=False, index=True)
+    pct_1d = Column(Float, nullable=True)
+    pct_5d = Column(Float, nullable=True)
+    pct_20d = Column(Float, nullable=True)
+    net_inflow_yi = Column(Float, nullable=True)
+    rank = Column(Integer, nullable=True)
+    rank_prev = Column(Integer, nullable=True)
+    rank_change = Column(Integer, nullable=True)
+    phase = Column(String(16), nullable=True)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint('trade_date', 'sector', name='uq_sector_rotation_daily_date_sector'),
+    )
+
+
 class _DatabaseManagerMeta(type):
     """Serialize DatabaseManager construction across __new__ and __init__."""
 

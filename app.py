@@ -45,7 +45,14 @@ _HISTORY_RUN_PREFIX = "history:run:"
 _HISTORY_RUN_TTL_SECONDS = 180 * 24 * 3600
 _HISTORY_MAX_RUNS = 200
 _HISTORY_MAX_BODY_BYTES = 512 * 1024
-_HISTORY_SCHEMA_VERSION = 1
+_HISTORY_SCHEMA_VERSION = 2
+# v1 payloads (no outlook) stay readable so an older runner keeps working.
+_HISTORY_SCHEMA_VERSIONS = (1, 2)
+_QUANT_INDEX_KEY = "quant:index"
+_QUANT_DAY_PREFIX = "quant:day:"
+_QUANT_DAY_TTL_SECONDS = 400 * 24 * 3600
+_QUANT_MAX_DAYS = 400
+_QUANT_MAX_BODY_BYTES = 512 * 1024
 _HISTORY_VIEW_COOKIE = "dsa_history_view"
 _UPDATE_KV_TTL_SECONDS = 86400
 _INFLIGHT_KV_TTL_SECONDS = 180
@@ -379,6 +386,59 @@ def save_history_run(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {"run_id": run_id, "records": len(records)}
 
 
+def save_quant_snapshot(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Store one day of quant factor history exported by the Actions job."""
+    trade_date = str(payload.get("trade_date") or "").strip()[:10]
+    factors = payload.get("factors")
+    forecasts = payload.get("forecasts")
+    if not trade_date or not isinstance(factors, list):
+        raise ValueError("trade_date and factors are required")
+    try:
+        datetime.strptime(trade_date, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError("trade_date must be YYYY-MM-DD") from exc
+    body = json.dumps(
+        {
+            "trade_date": trade_date,
+            "generated_at": payload.get("generated_at"),
+            "commit": payload.get("commit"),
+            "factors": factors,
+            "forecasts": forecasts if isinstance(forecasts, list) else [],
+        },
+        ensure_ascii=False,
+    )
+    _kv_set_ex(f"{_QUANT_DAY_PREFIX}{trade_date}", body, _QUANT_DAY_TTL_SECONDS)
+    score = datetime.strptime(trade_date, "%Y-%m-%d").toordinal()
+    _kv_command(["ZADD", _QUANT_INDEX_KEY, str(score), trade_date])
+    _kv_command(["ZREMRANGEBYRANK", _QUANT_INDEX_KEY, "0", str(-(_QUANT_MAX_DAYS + 1))])
+    return {"trade_date": trade_date, "factors": len(factors), "forecasts": len(forecasts or [])}
+
+
+def load_quant_series(code: str, limit: int = 60) -> List[Dict[str, Any]]:
+    """Return one instrument's stored factor rows, oldest first."""
+    wanted = (code or "").strip()
+    if not wanted:
+        return []
+    days = _kv_command(["ZREVRANGE", _QUANT_INDEX_KEY, "0", str(max(1, int(limit)) - 1)]) or []
+    days = [item for item in days if isinstance(item, str) and item]
+    if not days:
+        return []
+    raws = _kv_command(["MGET", *[f"{_QUANT_DAY_PREFIX}{item}" for item in days]]) or []
+    rows: List[Dict[str, Any]] = []
+    for raw in raws:
+        if not isinstance(raw, str) or not raw:
+            continue
+        try:
+            snapshot = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        for factor in snapshot.get("factors") or []:
+            if isinstance(factor, dict) and str(factor.get("code")) == wanted:
+                rows.append(factor)
+    rows.sort(key=lambda item: str(item.get("trade_date") or ""))
+    return rows
+
+
 def load_history_runs(limit: int = 20) -> List[Dict[str, Any]]:
     ids = _kv_command(["ZREVRANGE", _HISTORY_INDEX_KEY, "0", str(max(0, limit - 1))]) or []
     ids = [item for item in ids if isinstance(item, str) and item]
@@ -407,6 +467,38 @@ def _fmt(value: Any, suffix: str = "") -> str:
     return f"{html.escape(str(value))}{suffix}"
 
 
+def _outlook_cell(record: Dict[str, Any]) -> str:
+    """Render the stored one-month probability as a compact cell."""
+    outlook = record.get("outlook")
+    if not isinstance(outlook, dict):
+        return "-"
+    probabilities = outlook.get("probabilities")
+    if not isinstance(probabilities, dict):
+        return "-"
+    up = _fmt_up(probabilities.get("up"))
+    if up is None:
+        return "-"
+    flat = _fmt_up(probabilities.get("flat"))
+    down = _fmt_up(probabilities.get("down"))
+    parts = [f"多{up:.0f}%"]
+    if flat is not None:
+        parts.append(f"震{flat:.0f}%")
+    if down is not None:
+        parts.append(f"空{down:.0f}%")
+    return html.escape(" / ".join(parts))
+
+
+def _fmt_up(value: Any) -> Optional[float]:
+    """Return a 0-100 probability percentage, or None when unusable."""
+    try:
+        if value is None or isinstance(value, bool):
+            return None
+        number = float(value) * 100.0
+    except (TypeError, ValueError):
+        return None
+    return number if 0.0 <= number <= 100.0 else None
+
+
 def _history_rows_html(records: List[Dict[str, Any]]) -> str:
     rows: List[str] = []
     for record in records:
@@ -429,6 +521,7 @@ def _history_rows_html(records: List[Dict[str, Any]]) -> str:
             f"<td>{_fmt(chip.get('chip_health'))}</td>"
             f"<td>{_fmt(quant.get('atr_pct'), '%')}</td>"
             f"<td>{_fmt(quant.get('max_drawdown_60_pct'), '%')}</td>"
+            f"<td>{_outlook_cell(record)}</td>"
             f"<td class='pos'>{_fmt(record.get('position_advice'))}</td>"
             "</tr>"
         )
@@ -473,7 +566,7 @@ def _render_history_page(
             f"value='{html.escape(code_filter)}'><button>筛选</button></form>"
             "<div class='wrap'><table><thead><tr>"
             "<th>时间</th><th>代码</th><th>名称</th><th>趋势</th><th>评分</th><th>建议</th>"
-            "<th>均线</th><th>量比</th><th>筹码</th><th>ATR</th><th>60日回撤</th><th>持仓</th>"
+            "<th>均线</th><th>量比</th><th>筹码</th><th>ATR</th><th>60日回撤</th><th>展望</th><th>持仓</th>"
             "</tr></thead><tbody>"
             f"{_history_rows_html(records[:200])}"
             "</tbody></table></div>"
@@ -518,6 +611,7 @@ td.pos{{max-width:260px;overflow:hidden;text-overflow:ellipsis}}
 <dt>筹码</dt><dd>筹码集中度健康度（集中 / 发散 / 不可用），由筹码分布数据计算；未启用数据源时显示不可用。</dd>
 <dt>ATR</dt><dd>平均真实波幅（Average True Range）占价格百分比：近 14 日真实波幅均值 ÷ 现价，衡量波动幅度与风险，数值越大波动越剧烈，常作止损距离参考。</dd>
 <dt>60日回撤</dt><dd>现价相对近 60 日最高价的跌幅百分比，衡量阶段回撤深度。</dd>
+<dt>展望</dt><dd>未来 20 个交易日的三情景概率（偏多 / 震荡 / 偏空），由量化因子确定性推导，附支撑阻力与触发、失效条件；不等于确定性预测。</dd>
 <dt>持仓</dt><dd>该股在持仓台账中的持仓数量 / 成本 / 浮盈，仅持仓股票显示。</dd>
 </dl>
 <p class='meta'>显示 “-” 表示该指标本次不可用，不会用 0 或估算值代替。</p>
@@ -527,15 +621,15 @@ td.pos{{max-width:260px;overflow:hidden;text-overflow:ellipsis}}
 
 
 # ---------------------------------------------------------------- dispatch
-def _dispatch_daily_analysis(force_run: bool) -> Dict[str, Any]:
+def _dispatch_daily_analysis(force_run: bool, mode: str = "full") -> Dict[str, Any]:
     """Trigger the analysis workflow on GitHub Actions."""
     token = _setting("GITHUB_DISPATCH_TOKEN")
     repository = _setting("GITHUB_REPOSITORY")
     workflow_file = _env("GITHUB_WORKFLOW_FILE") or _DEFAULT_WORKFLOW_FILE
     ref = _env("GITHUB_DISPATCH_REF") or _DEFAULT_REF
 
-    inputs: Dict[str, Any] = {"mode": "full", "force_run": force_run}
-    holdings = load_holdings() if kv_configured() else None
+    inputs: Dict[str, Any] = {"mode": mode, "force_run": force_run}
+    holdings = load_holdings() if kv_configured() and mode == "full" else None
     holdings_json = json.dumps(holdings, ensure_ascii=False) if holdings else ""
     if holdings_json and len(holdings_json) <= _MAX_DISPATCH_PAYLOAD_CHARS:
         inputs["holdings_json"] = holdings_json
@@ -578,6 +672,7 @@ def _dispatch_daily_analysis(force_run: bool) -> Dict[str, Any]:
         "ref": ref,
         "force_run": force_run,
         "holdings_attached": bool(inputs.get("holdings_json")),
+        "mode": mode,
         "dispatched_at": dispatched_at,
         "runs_url": f"https://github.com/{repository}/actions/workflows/{workflow_file}",
     }
@@ -624,6 +719,20 @@ def run_daily_analysis_cron(
     """Dispatch one full analysis run on GitHub Actions."""
     _verify_cron_auth(request)
     return _dispatch_daily_analysis(force_run)
+
+
+@app.api_route("/api/quant/run", methods=["POST", "GET"])
+def run_quant_cron(
+    request: Request,
+    force_run: bool = Query(default=False, description="Skip the trading-day check"),
+) -> Dict[str, Any]:
+    """Dispatch the manual quant history run on GitHub Actions.
+
+    The daily cron never writes the quant series any more; this endpoint and the
+    local ``python main.py --quant`` are the only two triggers.
+    """
+    _verify_cron_auth(request)
+    return _dispatch_daily_analysis(force_run, mode="quant")
 
 
 @app.post("/api/telegram/webhook")
@@ -688,13 +797,50 @@ async def history_sync(request: Request) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="Invalid JSON")
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid payload")
-    if payload.get("schema_version") != _HISTORY_SCHEMA_VERSION:
+    if payload.get("schema_version") not in _HISTORY_SCHEMA_VERSIONS:
         raise HTTPException(status_code=400, detail="Unsupported schema_version")
 
     try:
         return save_history_run(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/quant/sync")
+async def quant_sync(request: Request) -> Dict[str, Any]:
+    """Store one day of quant factor history exported by the Actions job."""
+    _verify_history_sync(request)
+    if not kv_configured():
+        raise HTTPException(status_code=503, detail="KV is not configured")
+
+    raw = await request.body()
+    if len(raw) > _QUANT_MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Payload too large")
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid payload")
+
+    try:
+        return save_quant_snapshot(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/quant/series")
+def quant_series(
+    request: Request,
+    code: str = Query(default=""),
+    limit: int = Query(default=60, ge=1, le=400),
+) -> Dict[str, Any]:
+    """Return one instrument's stored factor rows (view token required)."""
+    _verify_history_view(request)
+    if not kv_configured():
+        raise HTTPException(status_code=503, detail="KV is not configured")
+    rows = load_quant_series(code, limit)
+    return {"code": code.strip(), "count": len(rows), "rows": rows}
 
 
 @app.get("/api/history")

@@ -1831,6 +1831,19 @@ class NotificationService(
                         lines.extend(tech_parts)
                         lines.append("")
 
+                # 一个月展望（确定性三情景概率 + 触发/失效条件）
+                outlook = dashboard.get('outlook') if isinstance(dashboard, dict) else None
+                if isinstance(outlook, dict):
+                    try:
+                        from src.services.outlook_service import summarize_outlook
+
+                        outlook_line = summarize_outlook(outlook, report_language)
+                    except Exception:
+                        outlook_line = ""
+                    if outlook_line:
+                        lines.append(outlook_line)
+                        lines.append("")
+
                 # 重要信息区（舆情+基本面）
                 info_lines = []
 
