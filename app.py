@@ -528,6 +528,36 @@ def _history_rows_html(records: List[Dict[str, Any]]) -> str:
     return "".join(rows)
 
 
+_BASE_CSS = """body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;margin:0;padding:16px;background:#f6f7f9;color:#1f2328}
+h1{font-size:18px;margin:0 0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.chip{display:inline-block;padding:4px 8px;border-radius:6px;background:#fff;border:1px solid #d0d7de;color:#1f2328;text-decoration:none;font-size:12px}
+.chip.active{border-color:#1f6feb;background:#ddeaff}
+.filter{display:flex;gap:6px;margin-bottom:10px}
+.filter input{flex:1;padding:6px;border:1px solid #d0d7de;border-radius:6px;font-size:12px}
+.filter button{padding:6px 10px;border-radius:6px;border:1px solid #1f6feb;background:#1f6feb;color:#fff;font-size:12px}
+.wrap{overflow-x:auto;background:#fff;border:1px solid #d0d7de;border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}
+th,td{padding:6px 8px;border-bottom:1px solid #eaeef2;text-align:left}
+th{background:#f6f8fa;font-weight:600}
+td.pos{max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.empty{color:#57606a;font-size:13px}
+.meta{color:#57606a;font-size:12px}
+.legend{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px}
+.legend summary{cursor:pointer;color:#1f6feb;font-weight:600}
+.legend dl{margin:6px 0 0}
+.legend dt{font-weight:600;margin-top:6px}
+.legend dd{margin:0;color:#57606a}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:12px}
+.card{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:10px 12px}
+.card .k{font-size:12px;color:#57606a}
+.card .v{font-size:20px;font-weight:600;margin:2px 0}
+h2{font-size:15px;margin:18px 0 8px}
+.spark{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:8px;margin-bottom:10px}
+code{background:#eef1f4;border-radius:4px;padding:1px 4px;font-size:12px}
+"""
+
+
 def _render_history_page(
     runs: List[Dict[str, Any]],
     selected: Optional[Dict[str, Any]],
@@ -577,29 +607,8 @@ def _render_history_page(
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>分析历史</title>
-<style>
-body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;margin:0;padding:16px;background:#f6f7f9;color:#1f2328}}
-h1{{font-size:18px;margin:0 0 12px}}
-.chips{{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}}
-.chip{{display:inline-block;padding:4px 8px;border-radius:6px;background:#fff;border:1px solid #d0d7de;color:#1f2328;text-decoration:none;font-size:12px}}
-.chip.active{{border-color:#1f6feb;background:#ddeaff}}
-.filter{{display:flex;gap:6px;margin-bottom:10px}}
-.filter input{{flex:1;padding:6px;border:1px solid #d0d7de;border-radius:6px;font-size:12px}}
-.filter button{{padding:6px 10px;border-radius:6px;border:1px solid #1f6feb;background:#1f6feb;color:#fff;font-size:12px}}
-.wrap{{overflow-x:auto;background:#fff;border:1px solid #d0d7de;border-radius:8px}}
-table{{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}}
-th,td{{padding:6px 8px;border-bottom:1px solid #eaeef2;text-align:left}}
-th{{background:#f6f8fa;font-weight:600}}
-td.pos{{max-width:260px;overflow:hidden;text-overflow:ellipsis}}
-.empty{{color:#57606a;font-size:13px}}
-.meta{{color:#57606a;font-size:12px}}
-.legend{{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px}}
-.legend summary{{cursor:pointer;color:#1f6feb;font-weight:600}}
-.legend dl{{margin:6px 0 0}}
-.legend dt{{font-weight:600;margin-top:6px}}
-.legend dd{{margin:0;color:#57606a}}
-</style></head><body>
-<h1>分析历史归档</h1>
+{_BASE_CSS}</head><body>
+<h1>分析历史归档 <a class='chip' href='/overview'>总览</a></h1>
 <details class='legend'>
 <summary>指标说明</summary>
 <dl>
@@ -882,6 +891,219 @@ def history_page(
     if selected is None and runs:
         selected = runs[0]
     response = HTMLResponse(_render_history_page(runs, selected, code))
+    token = request.query_params.get("token", "")
+    if token:
+        response.set_cookie(
+            _HISTORY_VIEW_COOKIE,
+            token,
+            max_age=30 * 24 * 3600,
+            httponly=True,
+            secure=True,
+            samesite="lax",
+        )
+    return response
+
+# ---------------------------------------------------------------- overview
+_OVERVIEW_TREND_LIMIT = 20
+_SPARK_W, _SPARK_H = 320.0, 96.0
+
+
+def load_latest_quant_snapshot() -> Tuple[str, List[Dict[str, Any]]]:
+    """Return the newest stored quant trade date and its factor rows."""
+    if not kv_configured():
+        return "", []
+    days = _kv_command(["ZREVRANGE", _QUANT_INDEX_KEY, "0", "0"]) or []
+    day = next((item for item in days if isinstance(item, str) and item), "")
+    if not day:
+        return "", []
+    raw = _kv_get(f"{_QUANT_DAY_PREFIX}{day}")
+    if not raw:
+        return "", []
+    try:
+        snapshot = json.loads(raw)
+    except json.JSONDecodeError:
+        return "", []
+    factors = [
+        item for item in snapshot.get("factors") or [] if isinstance(item, dict)
+    ]
+    factors.sort(key=lambda item: str(item.get("code") or ""))
+    return day, factors
+
+
+def _holdings_rows_html(
+    holdings: List[Dict[str, Any]], factors: Dict[str, Dict[str, Any]]
+) -> str:
+    rows: List[str] = []
+    for item in holdings:
+        code = str(item.get("symbol") or item.get("code") or "")
+        quant = factors.get(code) or {}
+        rows.append(
+            "<tr>"
+            f"<td>{_fmt(code)}</td>"
+            f"<td>{_fmt(item.get('name'))}</td>"
+            f"<td>{_fmt(item.get('quantity'))}</td>"
+            f"<td>{_fmt(item.get('avg_cost', item.get('cost_price')))}</td>"
+            f"<td>{_fmt(quant.get('quant_composite_score'))}</td>"
+            f"<td>{_fmt(quant.get('quant_regime'))}</td>"
+            f"<td>{_fmt(quant.get('dist_from_high_60_pct'), '%')}</td>"
+            f"<td>{_fmt(quant.get('max_drawdown_60_pct'), '%')}</td>"
+            "</tr>"
+        )
+    return "".join(rows)
+
+
+def _quant_rows_html(factors: List[Dict[str, Any]]) -> str:
+    rows: List[str] = []
+    for item in factors:
+        rows.append(
+            "<tr>"
+            f"<td>{_fmt(item.get('code'))}</td>"
+            f"<td>{_fmt(item.get('close'))}</td>"
+            f"<td>{_fmt(item.get('quant_composite_score'))}</td>"
+            f"<td>{_fmt(item.get('quant_regime'))}</td>"
+            f"<td>{_fmt(item.get('atr_pct'), '%')}</td>"
+            f"<td>{_fmt(item.get('hv_20_annualized_pct'), '%')}</td>"
+            f"<td>{_fmt(item.get('dist_from_high_60_pct'), '%')}</td>"
+            f"<td>{_fmt(item.get('roc_20_pct'), '%')}</td>"
+            f"<td>{_fmt(item.get('adx_14'))}</td>"
+            "</tr>"
+        )
+    return "".join(rows)
+
+
+def _run_score(run: Dict[str, Any]) -> Optional[float]:
+    scores = [
+        float(record["sentiment_score"])
+        for record in run.get("records") or []
+        if isinstance(record, dict)
+        and isinstance(record.get("sentiment_score"), (int, float))
+    ]
+    return sum(scores) / len(scores) if scores else None
+
+
+def _history_trend_svg(runs: List[Dict[str, Any]]) -> str:
+    """Render the average sentiment score of recent runs as an inline sparkline."""
+    ordered = list(reversed(runs))
+    scores = [score for score in map(_run_score, ordered) if score is not None]
+    if not scores:
+        return "<p class='empty'>还没有带评分的历史记录。</p>"
+    pad = 12.0
+    usable_w = _SPARK_W - pad * 2
+    usable_h = _SPARK_H - pad * 2
+    span = max(1, len(ordered) - 1)
+    coords = [
+        (
+            pad + usable_w * index / span,
+            pad + usable_h * (1.0 - min(max(score, 0.0), 100.0) / 100.0),
+        )
+        for index, score in enumerate(map(_run_score, ordered))
+        if score is not None
+    ]
+    polyline = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+    dots = "".join(
+        f"<circle cx='{x:.1f}' cy='{y:.1f}' r='2.5' fill='#1f6feb'/>" for x, y in coords
+    )
+    baseline = _SPARK_H - pad
+    right = _SPARK_W - pad
+    return (
+        f"<div class='spark'><svg viewBox='0 0 {_SPARK_W:.0f} {_SPARK_H:.0f}' "
+        "role='img' aria-label='历史平均评分趋势' width='100%' height='120'>"
+        f"<line x1='{pad}' y1='{pad}' x2='{right}' y2='{pad}' stroke='#eaeef2'/>"
+        f"<line x1='{pad}' y1='{baseline}' x2='{right}' y2='{baseline}' stroke='#eaeef2'/>"
+        f"<polyline fill='none' stroke='#1f6feb' stroke-width='2' points='{polyline}'/>"
+        f"{dots}</svg>"
+        f"<p class='meta'>最近 {len(scores)} 次分析的个股平均情绪评分"
+        "（0-100，越高越偏多）</p></div>"
+    )
+
+
+def _render_overview_page(
+    holdings: Optional[Dict[str, Any]],
+    trade_date: str,
+    factors: List[Dict[str, Any]],
+    runs: List[Dict[str, Any]],
+) -> str:
+    items = list((holdings or {}).get("holdings") or [])
+    factors_by_code = {str(item.get("code") or ""): item for item in factors}
+    if items:
+        holdings_block = (
+            "<div class='wrap'><table><thead><tr>"
+            "<th>代码</th><th>名称</th><th>数量</th><th>成本</th>"
+            "<th>量化分</th><th>市场状态</th><th>距60日高</th><th>60日回撤</th>"
+            "</tr></thead><tbody>"
+            f"{_holdings_rows_html(items, factors_by_code)}</tbody></table></div>"
+        )
+    else:
+        holdings_block = (
+            "<p class='empty'>还没有持仓快照。通过 Telegram 发送持仓截图即可保存。</p>"
+        )
+    if factors:
+        quant_block = (
+            "<div class='wrap'><table><thead><tr>"
+            "<th>代码</th><th>收盘</th><th>量化分</th><th>市场状态</th>"
+            "<th>ATR</th><th>年化波动</th><th>距60日高</th><th>20日动量</th><th>ADX</th>"
+            "</tr></thead><tbody>"
+            f"{_quant_rows_html(factors[:100])}</tbody></table></div>"
+        )
+    else:
+        quant_block = (
+            "<p class='empty'>还没有量化快照。运行 <code>python main.py --quant</code>，"
+            "或触发 <code>POST /api/quant/run</code> 并同步后出现。</p>"
+        )
+    if runs:
+        trend_rows = "".join(
+            "<tr>"
+            f"<td>{(run.get('generated_at') or '')[:16].replace('T', ' ')}</td>"
+            f"<td>#{_fmt(run.get('run_number'))}</td>"
+            f"<td>{_fmt(len(run.get('records') or []))}</td>"
+            f"<td>{_fmt(_run_score(run))}</td>"
+            "</tr>"
+            for run in runs[:_OVERVIEW_TREND_LIMIT]
+        )
+        trend_block = (
+            f"{_history_trend_svg(runs[:_OVERVIEW_TREND_LIMIT])}"
+            "<div class='wrap'><table><thead><tr>"
+            "<th>时间</th><th>序号</th><th>记录数</th><th>平均评分</th>"
+            "</tr></thead><tbody>"
+            f"{trend_rows}</tbody></table></div>"
+        )
+    else:
+        trend_block = "<p class='empty'>还没有归档记录。</p>"
+    as_of = str((holdings or {}).get("as_of") or "-")
+    quant_as_of = trade_date or "-"
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>总览</title>
+<style>
+{_BASE_CSS}
+</style></head><body>
+<h1>总览 <a class='chip' href='/history'>分析历史</a></h1>
+<div class='cards'>
+<div class='card'><div class='k'>持仓</div><div class='v'>{len(items)} 只</div><div class='k'>快照 {html.escape(as_of)}</div></div>
+<div class='card'><div class='k'>量化因子</div><div class='v'>{len(factors)} 只</div><div class='k'>快照 {html.escape(quant_as_of)}</div></div>
+<div class='card'><div class='k'>历史归档</div><div class='v'>{len(runs)} 次</div><div class='k'>最近 20 次</div></div>
+</div>
+<h2>持仓</h2>
+{holdings_block}
+<h2>量化因子</h2>
+{quant_block}
+<h2>历史趋势</h2>
+{trend_block}
+<p class='meta'>显示 “-” 表示该指标本次不可用，不会用 0 或估算值代替。</p>
+</body></html>"""
+
+
+@app.get("/overview", response_class=HTMLResponse)
+def overview_page(request: Request) -> HTMLResponse:
+    """Read-only overview: holdings, latest quant factors and archive trend."""
+    _verify_history_view(request)
+    if not kv_configured():
+        raise HTTPException(status_code=503, detail="KV is not configured")
+    trade_date, factors = load_latest_quant_snapshot()
+    response = HTMLResponse(
+        _render_overview_page(load_holdings(), trade_date, factors, load_history_runs(20))
+    )
     token = request.query_params.get("token", "")
     if token:
         response.set_cookie(

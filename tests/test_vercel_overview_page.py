@@ -1,0 +1,132 @@
+# -*- coding: utf-8 -*-
+"""Vercel overview page: single read-only view of holdings, quant factors and trend."""
+
+from __future__ import annotations
+
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import app as vercel_app
+
+VIEW_TOKEN = "view-secret"
+
+HOLDINGS = {
+    "as_of": "2026-12-04",
+    "holdings": [
+        {"symbol": "600519", "name": "贵州茅台", "quantity": 100, "avg_cost": 1500.0},
+        {"symbol": "000001", "name": "平安银行", "quantity": 2000, "cost_price": 11.0},
+    ],
+}
+
+FACTORS = [
+    {
+        "code": "600519",
+        "trade_date": "2026-12-05",
+        "close": 1520.0,
+        "quant_composite_score": 62.5,
+        "quant_regime": "trending",
+        "atr_pct": 2.1,
+        "hv_20_annualized_pct": 21.4,
+        "dist_from_high_60_pct": -3.2,
+        "roc_20_pct": 4.8,
+        "adx_14": 27.1,
+    },
+    {
+        "code": "000001",
+        "trade_date": "2026-12-05",
+        "close": 11.2,
+        "quant_composite_score": 38.0,
+        "quant_regime": "ranging",
+        "atr_pct": 1.4,
+    },
+]
+
+RUNS = [
+    {
+        "_run_id": "run-2",
+        "run_number": 2,
+        "generated_at": "2026-12-05T00:10:00",
+        "records": [
+            {"code": "600519", "sentiment_score": 60},
+            {"code": "000001", "sentiment_score": 40},
+        ],
+    },
+    {
+        "_run_id": "run-1",
+        "run_number": 1,
+        "generated_at": "2026-12-04T00:10:00",
+        "records": [{"code": "600519", "sentiment_score": 55}],
+    },
+]
+
+
+class OverviewPageTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = TestClient(vercel_app.app)
+        self.env = patch.dict(os.environ, {"HISTORY_VIEW_TOKEN": VIEW_TOKEN}, clear=False)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_requires_view_token(self) -> None:
+        with patch.object(vercel_app, "kv_configured", return_value=True):
+            self.assertEqual(self.client.get("/overview").status_code, 403)
+
+    def test_requires_kv(self) -> None:
+        with patch.object(vercel_app, "kv_configured", return_value=False):
+            response = self.client.get(f"/overview?token={VIEW_TOKEN}")
+        self.assertEqual(response.status_code, 503)
+
+    def test_renders_holdings_quant_and_trend(self) -> None:
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "load_holdings", return_value=HOLDINGS),
+            patch.object(
+                vercel_app, "load_latest_quant_snapshot", return_value=("2026-12-05", FACTORS)
+            ),
+            patch.object(vercel_app, "load_history_runs", return_value=RUNS),
+        ):
+            response = self.client.get(f"/overview?token={VIEW_TOKEN}")
+        self.assertEqual(response.status_code, 200)
+        body = response.text
+        self.assertIn("总览", body)
+        self.assertIn("贵州茅台", body)
+        self.assertIn("2026-12-05", body)
+        self.assertIn("62.5", body)
+        self.assertIn("polyline", body)  # sparkline rendered from run scores
+        self.assertIn("<td>50</td>", body)  # (60 + 40) / 2
+        self.assertIn("history", body)
+
+    def test_renders_empty_state_without_fakes(self) -> None:
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "load_holdings", return_value=None),
+            patch.object(vercel_app, "load_latest_quant_snapshot", return_value=("", [])),
+            patch.object(vercel_app, "load_history_runs", return_value=[]),
+        ):
+            response = self.client.get(f"/overview?token={VIEW_TOKEN}")
+        self.assertEqual(response.status_code, 200)
+        body = response.text
+        self.assertIn("还没有持仓快照", body)
+        self.assertIn("还没有量化快照", body)
+        self.assertIn("还没有归档记录", body)
+        self.assertNotIn("polyline", body)
+
+    def test_load_latest_quant_snapshot_reads_newest_day(self) -> None:
+        snapshot = json.dumps({"trade_date": "2026-12-05", "factors": FACTORS})
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "_kv_command", return_value=["2026-12-05"]) as kv_cmd,
+            patch.object(vercel_app, "_kv_get", return_value=snapshot),
+        ):
+            trade_date, factors = vercel_app.load_latest_quant_snapshot()
+        kv_cmd.assert_called_once_with(["ZREVRANGE", vercel_app._QUANT_INDEX_KEY, "0", "0"])
+        self.assertEqual(trade_date, "2026-12-05")
+        self.assertEqual([item["code"] for item in factors], ["000001", "600519"])
+
+
+if __name__ == "__main__":
+    unittest.main()

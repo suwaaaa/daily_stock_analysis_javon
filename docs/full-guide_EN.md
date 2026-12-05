@@ -1839,6 +1839,7 @@ Each GitHub Actions run starts from a fresh workspace, so `data/stock_analysis.d
 - After the analysis, the workflow runs `scripts/export_history_for_archive.py`, which packs the last 24 hours of `analysis_history` into a v2 payload (adds the `outlook` scenarios; v1 payloads stay ingestible) and POSTs it to `/api/history/sync`.
 - Vercel stores `history:index` (sorted set) plus `history:run:<run_id>` (JSON, 180-day TTL) in Upstash and keeps the most recent 200 runs.
 - Open `https://<domain>/history?token=<HISTORY_VIEW_TOKEN>` once to set an HttpOnly cookie; after that plain `/history` works. The page switches between runs and filters by code/name, showing trend, score, advice, MA, volume ratio, chip health, ATR, 60-day drawdown, outlook and the holding line; the collapsible legend at the top documents each column.
+- `/overview` is a single read-only page behind the same token (server-rendered, no frontend build needed): holdings snapshot (code/name/quantity/cost plus the current quant score), a table of the latest quant factors, and a sparkline of the average sentiment score across the most recent 20 archived runs. A missing source renders an explicit empty state or "-" instead of a 0 or an estimate.
 - Archive failures never fail the analysis run (`continue-on-error`).
 
 Setup:

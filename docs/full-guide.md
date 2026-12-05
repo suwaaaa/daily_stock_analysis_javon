@@ -2083,6 +2083,7 @@ GitHub Actions 每次运行都是全新 workspace，`data/stock_analysis.db` 跑
 - 每日分析结束后，工作流执行 `scripts/export_history_for_archive.py`，把最近 24 小时的 `analysis_history` 压缩成 v2 载荷（新增 `outlook` 三情景字段；旧 v1 载荷仍可入库），POST 到 `/api/history/sync`。
 - Vercel 侧写入 Upstash：`history:index`（有序集）+ `history:run:<run_id>`（JSON，180 天 TTL），索引只保留最近 200 次运行。
 - 浏览器访问一次 `https://<域名>/history?token=<HISTORY_VIEW_TOKEN>` 会种下 HttpOnly Cookie；之后直接访问 `/history`。页面支持按运行批次切换、按代码/名称筛选，列包含趋势、评分、建议、均线、量比、筹码、ATR、60 日回撤、展望与持仓行；页面顶部「指标说明」给出每列口径。
+- `/overview` 是同一令牌保护的单页总览（服务端渲染，无前端构建依赖）：上半部分为持仓快照（代码/名称/数量/成本 + 当日量化分），中部为最新量化快照的因子表，下半部分为最近 20 次归档的平均情绪评分折线；任一数据源缺失时该区块显示明确的空状态或 “-”，不用 0 或估算值填充。
 - 归档失败（网络/额度）不影响分析主流程（`continue-on-error`）。
 
 配置：
