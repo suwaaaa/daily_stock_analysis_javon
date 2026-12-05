@@ -2075,6 +2075,23 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 - 持仓属于敏感数据，会经过 Telegram、Vercel 与 Upstash；介意时用本地入口 `scripts/import_portfolio_screenshot.py`。
 - 持仓只通过 dispatch input 传递，不写入仓库文件，也不会出现在任务列表或日志里。
 
+### 分析历史归档（云端 → Vercel 只读页）
+
+GitHub Actions 每次运行都是全新 workspace，`data/stock_analysis.db` 跑完即丢。本方案把当日分析同步到 Vercel 的 Upstash，并提供只读历史页。
+
+- 每日分析结束后，工作流执行 `scripts/export_history_for_archive.py`，把最近 24 小时的 `analysis_history` 压缩成 v1 载荷，POST 到 `/api/history/sync`。
+- Vercel 侧写入 Upstash：`history:index`（有序集）+ `history:run:<run_id>`（JSON，180 天 TTL），索引只保留最近 200 次运行。
+- 浏览器访问一次 `https://<域名>/history?token=<HISTORY_VIEW_TOKEN>` 会种下 HttpOnly Cookie；之后直接访问 `/history`。页面支持按运行批次切换、按代码/名称筛选，列包含趋势、评分、建议、均线、量比、筹码、ATR、60 日回撤与持仓行。
+- 归档失败（网络/额度）不影响分析主流程（`continue-on-error`）。
+
+配置：
+
+1. Vercel 环境变量：`HISTORY_SYNC_TOKEN`、`HISTORY_VIEW_TOKEN`（各生成一个随机长串）。
+2. GitHub 仓库：Secret `HISTORY_SYNC_TOKEN`（与 Vercel 相同）、Variable `HISTORY_SYNC_URL=https://<域名>/api/history/sync`。
+3. 打开一次带 token 的页面完成 Cookie 初始化。
+
+边界：归档不含新闻正文、提示词或密钥；`analysis_summary` 截断到 600 字；载荷上限 512KB，超出时从最旧记录开始丢弃；持仓行包含你的成本/浮盈，token 泄露等同于泄露持仓视角，请勿分享完整 URL。
+
 ### 相关接口
 
 | 接口 | 方法 | 说明 |

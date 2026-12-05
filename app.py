@@ -21,6 +21,7 @@ limit and keeps its own run history and artifacts.
 from __future__ import annotations
 
 import hmac
+import html
 import json
 import logging
 import os
@@ -29,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,13 @@ _DEFAULT_WORKFLOW_FILE = "00-daily-analysis.yml"
 _DEFAULT_REF = "main"
 
 _HOLDINGS_KV_KEY = "portfolio:holdings:latest"
+_HISTORY_INDEX_KEY = "history:index"
+_HISTORY_RUN_PREFIX = "history:run:"
+_HISTORY_RUN_TTL_SECONDS = 180 * 24 * 3600
+_HISTORY_MAX_RUNS = 200
+_HISTORY_MAX_BODY_BYTES = 512 * 1024
+_HISTORY_SCHEMA_VERSION = 1
+_HISTORY_VIEW_COOKIE = "dsa_history_view"
 _UPDATE_KV_TTL_SECONDS = 86400
 _INFLIGHT_KV_TTL_SECONDS = 180
 _MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -330,6 +339,173 @@ def _handle_photo(message: Dict[str, Any]) -> None:
         _kv_delete(inflight_key)
 
 
+# ------------------------------------------------------- history archive
+def _history_run_key(run_id: str) -> str:
+    return f"{_HISTORY_RUN_PREFIX}{run_id}"
+
+
+def _verify_history_sync(request: Request) -> None:
+    token = _env("HISTORY_SYNC_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="History archive is not configured")
+    provided = request.headers.get("authorization", "")
+    if not hmac.compare_digest(provided, f"Bearer {token}"):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def _verify_history_view(request: Request) -> None:
+    token = _env("HISTORY_VIEW_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="History page is not configured")
+    provided = request.query_params.get("token", "")
+    cookie = request.cookies.get(_HISTORY_VIEW_COOKIE, "")
+    if not (hmac.compare_digest(provided, token) or hmac.compare_digest(cookie, token)):
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+
+def save_history_run(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Store one run payload and keep the index bounded."""
+    run_id = str(payload.get("run_id") or "").strip()[:64]
+    records = payload.get("records")
+    if not run_id or not isinstance(records, list):
+        raise ValueError("run_id and records are required")
+    body = json.dumps(payload, ensure_ascii=False)
+    _kv_set_ex(_history_run_key(run_id), body, _HISTORY_RUN_TTL_SECONDS)
+    score = datetime.now(timezone.utc).timestamp()
+    _kv_command(["ZADD", _HISTORY_INDEX_KEY, str(score), run_id])
+    _kv_command(
+        ["ZREMRANGEBYRANK", _HISTORY_INDEX_KEY, "0", str(-(_HISTORY_MAX_RUNS + 1))]
+    )
+    return {"run_id": run_id, "records": len(records)}
+
+
+def load_history_runs(limit: int = 20) -> List[Dict[str, Any]]:
+    ids = _kv_command(["ZREVRANGE", _HISTORY_INDEX_KEY, "0", str(max(0, limit - 1))]) or []
+    ids = [item for item in ids if isinstance(item, str) and item]
+    if not ids:
+        return []
+    values = _kv_command(["MGET", *[_history_run_key(item) for item in ids]]) or []
+    runs: List[Dict[str, Any]] = []
+    for run_id, raw in zip(ids, values):
+        if not isinstance(raw, str) or not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict):
+            data["_run_id"] = run_id
+            runs.append(data)
+    return runs
+
+
+def _fmt(value: Any, suffix: str = "") -> str:
+    if value is None or value == "":
+        return "-"
+    if isinstance(value, float):
+        return f"{value:g}{suffix}"
+    return f"{html.escape(str(value))}{suffix}"
+
+
+def _history_rows_html(records: List[Dict[str, Any]]) -> str:
+    rows: List[str] = []
+    for record in records:
+        technical = record.get("technical") if isinstance(record.get("technical"), dict) else {}
+        trend = technical.get("trend_status") if isinstance(technical.get("trend_status"), dict) else {}
+        volume = technical.get("volume_analysis") if isinstance(technical.get("volume_analysis"), dict) else {}
+        chip = technical.get("chip_structure") if isinstance(technical.get("chip_structure"), dict) else {}
+        quant = record.get("quant") if isinstance(record.get("quant"), dict) else {}
+        action = record.get("action_label") or record.get("operation_advice")
+        rows.append(
+            "<tr>"
+            f"<td>{_fmt((record.get('created_at') or '')[5:16])}</td>"
+            f"<td>{_fmt(record.get('code'))}</td>"
+            f"<td>{_fmt(record.get('name'))}</td>"
+            f"<td>{_fmt(record.get('trend_prediction'))}</td>"
+            f"<td>{_fmt(record.get('sentiment_score'))}</td>"
+            f"<td>{_fmt(action)}</td>"
+            f"<td>{_fmt(trend.get('ma_alignment'))}</td>"
+            f"<td>{_fmt(volume.get('volume_ratio'))}</td>"
+            f"<td>{_fmt(chip.get('chip_health'))}</td>"
+            f"<td>{_fmt(quant.get('atr_pct'), '%')}</td>"
+            f"<td>{_fmt(quant.get('max_drawdown_60_pct'), '%')}</td>"
+            f"<td class='pos'>{_fmt(record.get('position_advice'))}</td>"
+            "</tr>"
+        )
+    return "".join(rows)
+
+
+def _render_history_page(
+    runs: List[Dict[str, Any]],
+    selected: Optional[Dict[str, Any]],
+    code_filter: str,
+) -> str:
+    run_links = "".join(
+        "<a class='chip{active}' href='?run={run_id}{code}'>{label}</a>".format(
+            active=" active" if selected and run.get("_run_id") == selected.get("_run_id") else "",
+            run_id=html.escape(str(run.get("_run_id") or "")),
+            code=f"&code={html.escape(code_filter)}" if code_filter else "",
+            label=html.escape(
+                f"{(run.get('generated_at') or '')[:16].replace('T', ' ')} · "
+                f"#{html.escape(str(run.get('run_number') or '?'))} · "
+                f"{len(run.get('records') or [])} 条"
+            ),
+        )
+        for run in runs
+    )
+    records = (selected or {}).get("records") or []
+    if code_filter:
+        needle = code_filter.strip().lower()
+        records = [
+            record
+            for record in records
+            if needle in str(record.get("code") or "").lower()
+            or needle in str(record.get("name") or "").lower()
+        ]
+    body = (
+        "<p class='empty'>还没有归档记录。每日分析完成后会自动同步到这里。</p>"
+        if not runs
+        else (
+            f"<div class='chips'>{run_links}</div>"
+            "<form method='get' class='filter'>"
+            f"<input type='hidden' name='run' value='{html.escape(str((selected or {}).get('_run_id') or ''))}'>"
+            "<input name='code' placeholder='按代码/名称筛选' "
+            f"value='{html.escape(code_filter)}'><button>筛选</button></form>"
+            "<div class='wrap'><table><thead><tr>"
+            "<th>时间</th><th>代码</th><th>名称</th><th>趋势</th><th>评分</th><th>建议</th>"
+            "<th>均线</th><th>量比</th><th>筹码</th><th>ATR</th><th>60日回撤</th><th>持仓</th>"
+            "</tr></thead><tbody>"
+            f"{_history_rows_html(records[:200])}"
+            "</tbody></table></div>"
+            f"<p class='meta'>共 {len(records)} 条（最多显示 200 条）</p>"
+        )
+    )
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分析历史</title>
+<style>
+body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;margin:0;padding:16px;background:#f6f7f9;color:#1f2328}}
+h1{{font-size:18px;margin:0 0 12px}}
+.chips{{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}}
+.chip{{display:inline-block;padding:4px 8px;border-radius:6px;background:#fff;border:1px solid #d0d7de;color:#1f2328;text-decoration:none;font-size:12px}}
+.chip.active{{border-color:#1f6feb;background:#ddeaff}}
+.filter{{display:flex;gap:6px;margin-bottom:10px}}
+.filter input{{flex:1;padding:6px;border:1px solid #d0d7de;border-radius:6px;font-size:12px}}
+.filter button{{padding:6px 10px;border-radius:6px;border:1px solid #1f6feb;background:#1f6feb;color:#fff;font-size:12px}}
+.wrap{{overflow-x:auto;background:#fff;border:1px solid #d0d7de;border-radius:8px}}
+table{{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}}
+th,td{{padding:6px 8px;border-bottom:1px solid #eaeef2;text-align:left}}
+th{{background:#f6f8fa;font-weight:600}}
+td.pos{{max-width:260px;overflow:hidden;text-overflow:ellipsis}}
+.empty{{color:#57606a;font-size:13px}}
+.meta{{color:#57606a;font-size:12px}}
+</style></head><body>
+<h1>分析历史归档</h1>
+{body}
+</body></html>"""
+
+
 # ---------------------------------------------------------------- dispatch
 def _dispatch_daily_analysis(force_run: bool) -> Dict[str, Any]:
     """Trigger the analysis workflow on GitHub Actions."""
@@ -474,3 +650,80 @@ async def telegram_webhook(request: Request) -> Dict[str, Any]:
 
     # Always acknowledge quickly so Telegram does not retry the update.
     return {"ok": True}
+
+
+@app.post("/api/history/sync")
+async def history_sync(request: Request) -> Dict[str, Any]:
+    """Store one analysis run exported by the GitHub Actions job."""
+    _verify_history_sync(request)
+    if not kv_configured():
+        raise HTTPException(status_code=503, detail="KV is not configured")
+
+    raw = await request.body()
+    if len(raw) > _HISTORY_MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Payload too large")
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid payload")
+    if payload.get("schema_version") != _HISTORY_SCHEMA_VERSION:
+        raise HTTPException(status_code=400, detail="Unsupported schema_version")
+
+    try:
+        return save_history_run(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/history")
+def history_api(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> Dict[str, Any]:
+    """List archived runs (view token required)."""
+    _verify_history_view(request)
+    if not kv_configured():
+        raise HTTPException(status_code=503, detail="KV is not configured")
+    runs = load_history_runs(limit)
+    return {
+        "runs": [
+            {
+                "run_id": run.get("_run_id"),
+                "run_number": run.get("run_number"),
+                "generated_at": run.get("generated_at"),
+                "records": len(run.get("records") or []),
+            }
+            for run in runs
+        ]
+    }
+
+
+@app.get("/history", response_class=HTMLResponse)
+def history_page(
+    request: Request,
+    run: str = Query(default=""),
+    code: str = Query(default=""),
+) -> HTMLResponse:
+    """Read-only, mobile-friendly history archive page (view token required)."""
+    _verify_history_view(request)
+    if not kv_configured():
+        raise HTTPException(status_code=503, detail="KV is not configured")
+
+    runs = load_history_runs(20)
+    selected = next((item for item in runs if item.get("_run_id") == run), None)
+    if selected is None and runs:
+        selected = runs[0]
+    response = HTMLResponse(_render_history_page(runs, selected, code))
+    token = request.query_params.get("token", "")
+    if token:
+        response.set_cookie(
+            _HISTORY_VIEW_COOKIE,
+            token,
+            max_age=30 * 24 * 3600,
+            httponly=True,
+            secure=True,
+            samesite="lax",
+        )
+    return response

@@ -648,6 +648,55 @@ class StockAnalysisPipeline:
         context = getattr(self, "portfolio_context", None)
         return context if isinstance(context, dict) else None
 
+    _QUANT_SNAPSHOT_KEYS = (
+        "bars_analyzed",
+        "atr_pct",
+        "hv_20_annualized_pct",
+        "max_drawdown_60_pct",
+        "dist_from_high_60_pct",
+        "roc_5_pct",
+        "roc_20_pct",
+        "roc_60_pct",
+        "mfi_14",
+        "adx_14",
+        "quant_regime",
+        "quant_composite_score",
+        "atr_stop_loss_long",
+        "atr_take_profit_2r",
+        "atr_trailing_stop_breached",
+    )
+
+    def _apply_quant_snapshot(self, result: Any, trend_result: Any) -> None:
+        """Persist the deterministic quant factors into the result dashboard.
+
+        The factors are computed every run but previously only reached the LLM
+        prompt and ``context_snapshot``; writing a curated subset into
+        ``dashboard.data_perspective.quant`` makes them part of the stored
+        ``raw_result``, the history API and the archive page.
+        """
+        if result is None:
+            return
+        quant = getattr(trend_result, "quant_factors", None)
+        if not isinstance(quant, dict) or not quant:
+            return
+        if quant.get("sufficient_data") is False:
+            # Short history: do not render zeros that look like real readings.
+            return
+        snapshot = {
+            key: quant.get(key)
+            for key in self._QUANT_SNAPSHOT_KEYS
+            if quant.get(key) is not None
+        }
+        if not snapshot:
+            return
+        dashboard = result.dashboard if isinstance(result.dashboard, dict) else {}
+        result.dashboard = dashboard
+        data_perspective = dashboard.get("data_perspective")
+        if not isinstance(data_perspective, dict):
+            data_perspective = {}
+            dashboard["data_perspective"] = data_perspective
+        data_perspective["quant"] = snapshot
+
     def _apply_portfolio_position_summary(
         self,
         result: Any,
@@ -1284,6 +1333,7 @@ class StockAnalysisPipeline:
                 if trend_result is not None:
                     sniper_context = {**enhanced_context, "trend_result": self._safe_to_dict(trend_result)}
                 validate_sniper_price_sanity(result, sniper_context)
+                self._apply_quant_snapshot(result, trend_result)
                 # Applied last: decision guardrails can rewrite position_advice
                 # (generic hold wording), so the concrete holding numbers must
                 # be injected after stabilization to survive into the report.
@@ -2232,6 +2282,7 @@ class StockAnalysisPipeline:
                         )
                     )
                 validate_sniper_price_sanity(result, initial_context)
+                self._apply_quant_snapshot(result, trend_result)
                 # Applied last so decision guardrails cannot overwrite the
                 # concrete holding numbers in the final report.
                 self._apply_portfolio_position_summary(

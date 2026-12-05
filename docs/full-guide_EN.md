@@ -1831,6 +1831,23 @@ Limits and caveats:
 - Holdings are sensitive: the data passes through Telegram, Vercel and Upstash. Use the local `scripts/import_portfolio_screenshot.py` path when that is unacceptable.
 - Holdings travel only through the dispatch input; nothing is written into repository files or task payloads.
 
+### History archive (cloud → Vercel read-only page)
+
+Each GitHub Actions run starts from a fresh workspace, so `data/stock_analysis.db` disappears with the job. This archive keeps the day's analyses and serves a private history page.
+
+- After the analysis, the workflow runs `scripts/export_history_for_archive.py`, which packs the last 24 hours of `analysis_history` into a v1 payload and POSTs it to `/api/history/sync`.
+- Vercel stores `history:index` (sorted set) plus `history:run:<run_id>` (JSON, 180-day TTL) in Upstash and keeps the most recent 200 runs.
+- Open `https://<domain>/history?token=<HISTORY_VIEW_TOKEN>` once to set an HttpOnly cookie; after that plain `/history` works. The page switches between runs and filters by code/name, showing trend, score, advice, MA, volume ratio, chip health, ATR, 60-day drawdown and the holding line.
+- Archive failures never fail the analysis run (`continue-on-error`).
+
+Setup:
+
+1. Vercel env: `HISTORY_SYNC_TOKEN`, `HISTORY_VIEW_TOKEN` (independent random strings).
+2. GitHub repo: secret `HISTORY_SYNC_TOKEN` (same value) and variable `HISTORY_SYNC_URL=https://<domain>/api/history/sync`.
+3. Open the token URL once to bootstrap the cookie.
+
+Limits: no news bodies, prompts or secrets are archived; `analysis_summary` is truncated to 600 characters; payloads are capped at 512KB (oldest records are dropped first). The holding line contains your cost/PnL, so treat the token as a credential.
+
 ### Numeric validation for portfolio events and CSV imports
 
 - Trade quantity, price, fees, taxes, cash amounts, dividends per share, and split ratios must be finite. Manual event APIs return `422` for non-finite inputs such as `NaN`, `Infinity`, and overflowing values such as `1e309`.

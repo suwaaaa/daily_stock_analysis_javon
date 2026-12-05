@@ -597,7 +597,22 @@ jobs:
             reports/
             logs/
           retention-days: 30
-      
+
+      - name: 归档分析历史到 Vercel
+        # 分析库只在本次 runner 内存在，跑完即丢；把当日记录同步到 Vercel 的
+        # Upstash 归档后，Web 历史页才能跨天浏览。归档失败不影响分析结果。
+        if: always() && !cancelled()
+        continue-on-error: true
+        env:
+          HISTORY_SYNC_URL: ${{ vars.HISTORY_SYNC_URL || secrets.HISTORY_SYNC_URL }}
+          HISTORY_SYNC_TOKEN: ${{ secrets.HISTORY_SYNC_TOKEN }}
+        run: |
+          if [ -z "${HISTORY_SYNC_URL:-}" ] || [ -z "${HISTORY_SYNC_TOKEN:-}" ]; then
+            echo "⏭ 未配置 HISTORY_SYNC_URL / HISTORY_SYNC_TOKEN，跳过历史归档"
+            exit 0
+          fi
+          python scripts/export_history_for_archive.py --hours 24 --limit 80
+
       - name: 显示运行结果
         if: always()
         run: |
