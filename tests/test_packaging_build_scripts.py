@@ -101,6 +101,16 @@ def test_backend_build_collects_fxmacrodata_data_and_probes_tool_registry(filena
 
 
 @pytest.mark.parametrize("filename", ["build-backend.ps1", "build-backend-macos.sh"])
+def test_backend_build_installs_fxmacrodata_wheel_on_python_312(filename: str) -> None:
+    """requirements.txt skips the wheel on 3.12; the packaging jobs must add it back."""
+    script = _read_text(REPO_ROOT / "scripts" / filename)
+    assert "fxmacrodata-public-client" in script
+    assert "import fxmacrodata_public" in script
+    assert "--no-deps" in script
+    assert "requirements.txt skips this wheel on Python 3.12" in script
+
+
+@pytest.mark.parametrize("filename", ["build-backend.ps1", "build-backend-macos.sh"])
 def test_backend_build_collects_and_probes_fin_primitives(filename: str) -> None:
     script = _read_text(REPO_ROOT / "scripts" / filename)
     assert "import fin_primitives" in script

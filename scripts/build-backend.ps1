@@ -46,6 +46,31 @@ if ($LASTEXITCODE -ne 0) {
   throw "pip install -r requirements.txt failed with exit code $LASTEXITCODE."
 }
 
+Write-Host 'Ensuring FXMacroData client availability...'
+# requirements.txt marks this wheel python_version < "3.12" (Vercel's uv lock cannot
+# resolve it), while these packaging jobs run 3.12. Install it explicitly so the
+# frozen agent tool-registry probe can import src.agent.factory.
+if (-not (Test-PythonCode -Python $pythonBin -Code "import fxmacrodata_public")) {
+  $fxSpec = $null
+  foreach ($line in Get-Content 'requirements.txt') {
+    if ($line -match '^fxmacrodata-public-client\s*@') {
+      $fxSpec = ($line -replace '\s*;.*$', '').Trim()
+      break
+    }
+  }
+  if (-not $fxSpec) {
+    throw 'fxmacrodata-public-client requirement not found in requirements.txt.'
+  }
+  Write-Host '  requirements.txt skips this wheel on Python 3.12; installing it explicitly.'
+  & $pythonBin -m pip install --no-deps $fxSpec
+  if ($LASTEXITCODE -ne 0) {
+    throw "fxmacrodata-public-client install failed with exit code $LASTEXITCODE."
+  }
+}
+if (-not (Test-PythonCode -Python $pythonBin -Code "import fxmacrodata_public")) {
+  throw 'fxmacrodata_public is not importable; the frozen agent tool registry probe would fail.'
+}
+
 Write-Host 'Checking python-multipart availability...'
 if (-not (Test-PythonCode -Python $pythonBin -Code "import multipart, multipart.multipart")) {
   throw 'python-multipart is not importable in the selected Python environment.'
