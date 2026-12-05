@@ -629,14 +629,22 @@ jobs:
           if [ -z "${STOCK_LIST:-}" ]; then
             export STOCK_LIST="600519"
           fi
-          python main.py --quant --quant-days 60 || exit 1
-          # 板块轮动快照与量化同批产出，随同一份载荷归档；数据源不可用时直接失败。
-          python main.py --sector-rotation || exit 1
+          python main.py --quant --quant-days 60; QUANT_EXIT=$?
+          echo "quant exit=${QUANT_EXIT}"
+          # 板块轮动与量化同批归档，但轮动数据源不可用时不得阻断量化归档。
+          python main.py --sector-rotation; ROTATION_EXIT=$?
+          echo "rotation exit=${ROTATION_EXIT}"
+          if [ "${QUANT_EXIT}" -ne 0 ]; then
+            echo "::error::quant batch failed with exit code ${QUANT_EXIT}"
+            exit "${QUANT_EXIT}"
+          fi
           if [ -z "${HISTORY_SYNC_URL:-}" ] || [ -z "${HISTORY_SYNC_TOKEN:-}" ]; then
             echo "⏭ 未配置 HISTORY_SYNC_URL / HISTORY_SYNC_TOKEN，跳过量化归档"
             exit 0
           fi
-          python scripts/export_quant_for_archive.py
+          python scripts/export_quant_for_archive.py; EXPORT_EXIT=$?
+          echo "export exit=${EXPORT_EXIT}"
+          exit "${EXPORT_EXIT}"
 
       - name: 显示运行结果
         if: always()
