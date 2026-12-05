@@ -767,6 +767,63 @@ class StockAnalysisPipeline:
         existing = str(advice.get("has_position") or "").strip()
         advice["has_position"] = f"{summary}。{existing}" if existing else summary
 
+    def _apply_earnings_outlook_fallback(self, result: Any) -> None:
+        """Fill the report's earnings outlook from disclosed summary data.
+
+        The LLM may leave ``intelligence.earnings_outlook`` empty even though
+        the fundamental pipeline already fetched the 业绩预告/业绩快报 text.
+        Persist a deterministic fallback so the section never disappears
+        without an explanation.
+        """
+        if result is None:
+            return
+        dashboard = result.dashboard if isinstance(result.dashboard, dict) else {}
+        if not isinstance(dashboard, dict):
+            return
+        intel = dashboard.get("intelligence")
+        if isinstance(intel, dict) and str(intel.get("earnings_outlook") or "").strip():
+            return
+        context = getattr(result, "fundamental_context", None)
+        earnings = context.get("earnings") if isinstance(context, dict) else None
+        data = earnings.get("data") if isinstance(earnings, dict) else None
+        if not isinstance(data, dict):
+            return
+        forecast = str(data.get("forecast_summary") or "").strip()
+        quick = str(data.get("quick_report_summary") or "").strip()
+        if not forecast and not quick:
+            return
+        config = getattr(self, "config", None)
+        language = normalize_report_language(
+            getattr(result, "report_language", None)
+            or getattr(config, "report_language", "zh")
+        )
+        if language == "zh":
+            parts = []
+            if forecast:
+                parts.append(f"业绩预告：{forecast}")
+            if quick:
+                parts.append(f"业绩快报：{quick}")
+        elif language == "ko":
+            parts = []
+            if forecast:
+                parts.append(f"실적 예고: {forecast}")
+            if quick:
+                parts.append(f"실적 속보: {quick}")
+        else:
+            parts = []
+            if forecast:
+                parts.append(f"Earnings preview: {forecast}")
+            if quick:
+                parts.append(f"Earnings flash report: {quick}")
+        separator = "；" if language in ("zh", "ko") else "; "
+        outlook = separator.join(parts)[:200]
+        result.dashboard = dashboard
+        if not isinstance(intel, dict):
+            intel = {}
+            dashboard["intelligence"] = intel
+        intel["earnings_outlook"] = outlook
+        intel["earnings_outlook_source"] = "fundamental_pipeline"
+
     def analyze_stock(
         self,
         code: str,
@@ -1347,6 +1404,7 @@ class StockAnalysisPipeline:
                     if isinstance(enhanced_context, dict)
                     else None,
                 )
+                self._apply_earnings_outlook_fallback(result)
 
             if result:
                 self._append_daily_data_source(result, context, analysis_target)
@@ -2294,6 +2352,7 @@ class StockAnalysisPipeline:
                     if isinstance(initial_context, dict)
                     else None,
                 )
+                self._apply_earnings_outlook_fallback(result)
 
             if result:
                 self._append_daily_data_source(

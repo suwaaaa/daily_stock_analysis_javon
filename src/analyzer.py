@@ -4982,6 +4982,35 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 > 若上述字段为 N/A 或缺失，请明确写“数据缺失，无法判断”，禁止编造。
 """
 
+        # 添加业绩预告/业绩快报（已披露口径，供 LLM 形成“业绩预期”）
+        earnings_forecast_summary = (
+            str(earnings_data.get("forecast_summary") or "").strip()
+            if isinstance(earnings_data, dict)
+            else ""
+        )
+        earnings_quick_summary = (
+            str(earnings_data.get("quick_report_summary") or "").strip()
+            if isinstance(earnings_data, dict)
+            else ""
+        )
+        if earnings_forecast_summary or earnings_quick_summary:
+            if english:
+                prompt += f"""
+### Disclosed Earnings Preview / Flash Report
+- Earnings preview: {earnings_forecast_summary or 'N/A'}
+- Flash report: {earnings_quick_summary or 'N/A'}
+
+> Summarize the earnings trend into `intelligence.earnings_outlook` using only these disclosed facts; if both are missing, write "no earnings preview data available".
+"""
+            else:
+                prompt += f"""
+### 业绩预告/快报（已披露）
+- 业绩预告：{earnings_forecast_summary or 'N/A'}
+- 业绩快报：{earnings_quick_summary or 'N/A'}
+
+> 必须在 `intelligence.earnings_outlook` 中基于以上已披露信息总结业绩趋势；两者均缺失时写“暂无可用的业绩预告数据”。
+"""
+
         capital_flow_block = (
             fundamental_context.get("capital_flow", {})
             if isinstance(fundamental_context, dict)

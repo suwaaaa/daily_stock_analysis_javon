@@ -1787,6 +1787,7 @@ A: Check if Actions is enabled, and if cron expression is correct (note it's UTC
 - When a holdings payload is dispatched (`PORTFOLIO_HOLDINGS_JSON`), its symbols are merged into the run's analysis targets, so a position outside `STOCK_LIST` is still analysed instead of silently ignored.
 - Only currently held stocks receive the context; watchlist entries without a position keep the plain prompt and unchanged report structure.
 - The WeCom markdown dashboard now emits compact lines for the **technical view** (MA alignment/trend strength, volume ratio and turnover, chip structure) and the **position holder** (quantity, cost, last price, unrealized PnL). Structured `data_perspective` fields are preferred; the model's MA/volume text is used as a fallback.
+- The report's earnings-outlook line prefers the model output; when the model omits it, the disclosed earnings preview/flash report (AkShare `stock_yjyg_em` / `stock_yjkb_em`) is rendered deterministically and tagged `earnings_outlook_source=fundamental_pipeline`. When both are missing the line stays omitted, as before.
 - An unavailable ledger, a resolution error or no matching position degrades to the ordinary analysis and never aborts the run.
 - The flag only affects CLI / `--schedule` batch runs. The per-position analysis on the `/portfolio` page always carries the context and does not depend on it.
 - The GitHub Actions daily job cannot read a local ledger (fresh checkout, `data/` is not persisted). Use the local scheduler or a self-hosted runner when the cloud run must also see holdings.
