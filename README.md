@@ -112,7 +112,7 @@ Vercel 不跑分析，只负责**按时触发 Actions、接收持仓截图、展
 
 | 变量 | 作用 |
 |------|------|
-| `CRON_SECRET` | cron 接口鉴权；手动派发：`/api/cron/daily-analysis?token=<CRON_SECRET>&force_run=true` |
+| `CRON_SECRET` | 定时触发鉴权：Vercel Cron 调起时会自动带 `Authorization: Bearer <CRON_SECRET>`；手动派发用 `/api/cron/daily-analysis?token=<CRON_SECRET>&force_run=true` |
 | `GITHUB_DISPATCH_TOKEN` + `GITHUB_REPOSITORY` | 用 fine-grained PAT（`actions:write`）触发 `workflow_dispatch`，仓库写成 `用户名/仓库名` |
 | `GEMINI_API_KEY` | 截图识别的 Vision 模型 |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_WEBHOOK_SECRET` / `TELEGRAM_INGEST_CHAT_IDS` | 持仓截图入口；只接受白名单会话，见 [Telegram webhook 说明](docs/full-guide.md#手机截图入口telegram--vercel--github-actions可选) |
@@ -129,7 +129,7 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
   -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
 ```
 
-**4. 定时任务**：`vercel.json` 已内置两个 cron（周一至五，UTC 01:45 / 06:30，对应北京时间 09:45 / 14:30）触发派发；GitHub 侧自带的 schedule 已注释，避免重复跑。
+**4. 定时任务**：`vercel.json` 已内置两个工作日 cron（周一至五，UTC 01:45 / 06:30，对应北京时间 09:45 / 14:30），周末不跑；Vercel Cron 调起时会自动带 `Authorization: Bearer <CRON_SECRET>`，不需要手填，也不要在 401 排查时误删这两条。GitHub 侧自带的 schedule 已注释，避免重复跑；随时想手动跑一次用 `/api/cron/daily-analysis?token=<CRON_SECRET>&force_run=true`。
 
 > 没配 KV 时截图入口返回 503，cron 仍按普通分析派发，不影响主链路。
 

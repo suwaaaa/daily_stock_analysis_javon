@@ -1823,7 +1823,7 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 ```
 
 5. **Use it**: send the holdings screenshot to the bot as a photo (not a file). Vercel parses it, stores it in Upstash and replies with the holding count. Send `/holdings` to inspect the stored snapshot.
-6. **Dispatch with holdings**: on each cron tick Vercel loads the snapshot and passes it as the `holdings_json` workflow-dispatch input; the workflow adds `--with-portfolio` when it is non-empty, so each analysis carries quantity and cost.
+6. **Dispatch with holdings**: on each cron tick Vercel loads the snapshot and passes it as the `holdings_json` workflow-dispatch input; the workflow adds `--with-portfolio` when it is non-empty, so each analysis carries quantity and cost. The schedule is weekdays only (Mon-Fri, UTC 01:45 / 06:30 = 09:45 / 14:30 Beijing) with nothing on weekends, and Vercel Cron automatically sends `Authorization: Bearer <CRON_SECRET>`, so a 200 for those ticks is expected — do not delete the two crons while hunting a 401.
 
 Limits and caveats:
 

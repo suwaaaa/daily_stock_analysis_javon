@@ -115,6 +115,33 @@ class OverviewPageTest(unittest.TestCase):
         self.assertIn("还没有归档记录", body)
         self.assertNotIn("polyline", body)
 
+    def test_renders_composite_score_from_archive_payload(self) -> None:
+        archive_factors = [
+            {
+                "code": "600519",
+                "trade_date": "2026-12-04",
+                "close": 1520.0,
+                "composite_score": 63.4,
+                "quant_regime": "trending",
+                "atr_pct": 2.1,
+            }
+        ]
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "load_holdings", return_value=HOLDINGS),
+            patch.object(
+                vercel_app,
+                "load_latest_quant_snapshot",
+                return_value=("2026-12-04", archive_factors),
+            ),
+            patch.object(vercel_app, "load_history_runs", return_value=[]),
+        ):
+            response = self.client.get(f"/overview?token={VIEW_TOKEN}")
+        self.assertEqual(response.status_code, 200)
+        body = response.text
+        self.assertIn("63.4", body)  # composite_score from the archive export
+        self.assertNotIn('f"<td>-</td>', body)
+
     def test_load_latest_quant_snapshot_reads_newest_day(self) -> None:
         snapshot = json.dumps({"trade_date": "2026-12-05", "factors": FACTORS})
         with (

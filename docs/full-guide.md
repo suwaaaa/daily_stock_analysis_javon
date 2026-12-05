@@ -2067,7 +2067,7 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 ```
 
 5. **使用**：手机把东方财富持仓截图直接发给 bot（图片消息，不要用文件），Vercel 识别后写入 Upstash 并回复「已更新 N 条持仓」。发送 `/holdings` 可查看当前快照。
-6. **带持仓派发**：每天 cron 触发时，Vercel 读取这份持仓，作为 `holdings_json` 随 `workflow_dispatch` 传给工作流；工作流检测到非空就加 `--with-portfolio`，分析时逐股带上数量与成本。
+6. **带持仓派发**：每天 cron 触发时，Vercel 读取这份持仓，作为 `holdings_json` 随 `workflow_dispatch` 传给工作流；工作流检测到非空就加 `--with-portfolio`，分析时逐股带上数量与成本。定时任务为工作日周一至五（UTC 01:45 / 06:30，北京时间 09:45 / 14:30），周末不跑；Vercel Cron 调起时会自动携带 `Authorization: Bearer <CRON_SECRET>`，因此这两条 cron 在日志中出现 200 属正常，无需手动加头，也不要因为看到鉴权相关请求就删除它们。
 
 边界与注意：
 

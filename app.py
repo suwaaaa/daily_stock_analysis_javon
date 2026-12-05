@@ -367,6 +367,12 @@ def _verify_history_view(request: Request) -> None:
     provided = request.query_params.get("token", "")
     cookie = request.cookies.get(_HISTORY_VIEW_COOKIE, "")
     if not (hmac.compare_digest(provided, token) or hmac.compare_digest(cookie, token)):
+        if provided or cookie:
+            logger.warning(
+                "History view auth failed (query token %d chars, cookie %d chars)",
+                len(provided),
+                len(cookie),
+            )
         raise HTTPException(status_code=403, detail="Forbidden")
 
 
@@ -465,6 +471,14 @@ def _fmt(value: Any, suffix: str = "") -> str:
     if isinstance(value, float):
         return f"{value:g}{suffix}"
     return f"{html.escape(str(value))}{suffix}"
+
+
+def _score_of(item: Dict[str, Any]) -> Any:
+    """Return the composite factor score from either archive or dashboard payloads."""
+    score = item.get("composite_score")
+    if score is None:
+        score = item.get("quant_composite_score")
+    return score
 
 
 def _outlook_cell(record: Dict[str, Any]) -> str:
@@ -943,7 +957,7 @@ def _holdings_rows_html(
             f"<td>{_fmt(item.get('name'))}</td>"
             f"<td>{_fmt(item.get('quantity'))}</td>"
             f"<td>{_fmt(item.get('avg_cost', item.get('cost_price')))}</td>"
-            f"<td>{_fmt(quant.get('quant_composite_score'))}</td>"
+            f"<td>{_fmt(_score_of(quant))}</td>"
             f"<td>{_fmt(quant.get('quant_regime'))}</td>"
             f"<td>{_fmt(quant.get('dist_from_high_60_pct'), '%')}</td>"
             f"<td>{_fmt(quant.get('max_drawdown_60_pct'), '%')}</td>"
@@ -959,7 +973,7 @@ def _quant_rows_html(factors: List[Dict[str, Any]]) -> str:
             "<tr>"
             f"<td>{_fmt(item.get('code'))}</td>"
             f"<td>{_fmt(item.get('close'))}</td>"
-            f"<td>{_fmt(item.get('quant_composite_score'))}</td>"
+            f"<td>{_fmt(_score_of(item))}</td>"
             f"<td>{_fmt(item.get('quant_regime'))}</td>"
             f"<td>{_fmt(item.get('atr_pct'), '%')}</td>"
             f"<td>{_fmt(item.get('hv_20_annualized_pct'), '%')}</td>"
