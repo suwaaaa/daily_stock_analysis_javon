@@ -1067,6 +1067,25 @@ def run_full_analysis(
 
         using_config_stock_list = stock_codes is None and portfolio_stock_codes is None
         effective_codes = stock_codes if stock_codes is not None else config.stock_list
+        # A dispatched holdings payload also defines what to analyse: without
+        # this the run would keep analysing the watchlist and silently ignore a
+        # position that is not listed there.
+        portfolio_context_by_code = _resolve_daily_portfolio_contexts(
+            args,
+            stock_codes=effective_codes,
+        )
+        if portfolio_context_by_code and analysis_targets is None:
+            extra_codes = [
+                held_code
+                for held_code in portfolio_context_by_code
+                if held_code not in effective_codes
+            ]
+            if extra_codes:
+                effective_codes = list(effective_codes) + extra_codes
+                logger.info(
+                    "Holdings added %d held symbol(s) to this run's analysis targets",
+                    len(extra_codes),
+                )
         # Fail fast on an empty persisted watchlist before trading-day filtering.
         # Otherwise should_skip=True would mask the configuration error as success.
         if (
@@ -1170,10 +1189,6 @@ def run_full_analysis(
         market_context_summary = ""
         market_context_full_report = ""
         market_context_generated_during_stock = False
-        portfolio_context_by_code = _resolve_daily_portfolio_contexts(
-            args,
-            stock_codes=stock_codes,
-        )
         pipeline = StockAnalysisPipeline(
             config=config,
             max_workers=args.workers,

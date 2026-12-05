@@ -14,6 +14,7 @@ BLOCK_LABELS_ZH = {
     "chip": "筹码",
     "fundamentals": "基本面",
     "news": "新闻",
+    "portfolio": "持仓",
 }
 
 BLOCK_LABELS_EN = {
@@ -23,6 +24,7 @@ BLOCK_LABELS_EN = {
     "chip": "chip",
     "fundamentals": "fundamentals",
     "news": "news",
+    "portfolio": "portfolio",
 }
 
 STATUS_LABELS_ZH = {
@@ -171,6 +173,7 @@ def _format_zh(payload: Dict[str, Any]) -> str:
     if block_lines:
         lines.append("- 数据块状态：")
         lines.extend(f"  - {line}" for line in block_lines)
+    lines.extend(_portfolio_lines(payload, lang="zh"))
     metadata_lines = _metadata_lines(payload, lang="zh")
     if metadata_lines:
         lines.extend(metadata_lines)
@@ -188,6 +191,7 @@ def _format_en(payload: Dict[str, Any]) -> str:
     if block_lines:
         lines.append("- Data block status:")
         lines.extend(f"  - {line}" for line in block_lines)
+    lines.extend(_portfolio_lines(payload, lang="en"))
     metadata_lines = _metadata_lines(payload, lang="en")
     if metadata_lines:
         lines.extend(metadata_lines)
@@ -196,6 +200,104 @@ def _format_en(payload: Dict[str, Any]) -> str:
         lines.append(f"- Data quality notes: {_join_text(warnings, lang='en')}")
     lines.extend(_data_limitation_lines(payload, lang="en"))
     return "\n".join(lines) + "\n"
+
+
+def _portfolio_lines(payload: Dict[str, Any], *, lang: str) -> List[str]:
+    """Render the user's own holding (quantity, cost, PnL) into the prompt.
+
+    Every other block only exposes a status because item values are sensitive.
+    The portfolio block is different: the whole point of injecting it is to let
+    the model reason from the user's real position, so its numeric values are
+    rendered here together with an explicit usage rule.
+    """
+    blocks = payload.get("blocks")
+    if not isinstance(blocks, Mapping):
+        return []
+    block = blocks.get("portfolio")
+    if not isinstance(block, Mapping):
+        return []
+    status = _safe_text(block.get("status"))
+    if status == "not_supported":
+        return []
+    items = block.get("items")
+    if not isinstance(items, Mapping):
+        return []
+
+    def value(name: str) -> str:
+        item = items.get(name)
+        if not isinstance(item, Mapping):
+            return ""
+        return _format_scalar(item.get("value"))
+
+    quantity = value("quantity")
+    avg_cost = value("avg_cost")
+    if not (quantity or avg_cost):
+        return []
+
+    total_cost = value("total_cost")
+    pnl = value("unrealized_pnl_base")
+    pnl_pct = value("unrealized_pnl_pct")
+    currency = value("currency")
+    price_available = items.get("price_available")
+    price_missing = isinstance(price_available, Mapping) and price_available.get("value") is False
+
+    if lang == "en":
+        parts = []
+        if quantity:
+            parts.append(f"quantity {quantity}")
+        if avg_cost:
+            parts.append(f"avg cost {avg_cost}")
+        if total_cost:
+            parts.append(f"cost basis {total_cost}")
+        if pnl:
+            pnl_text = f"unrealized PnL {pnl}"
+            if pnl_pct:
+                pnl_text += f" ({pnl_pct}%)"
+            parts.append(pnl_text)
+        if currency:
+            parts.append(f"currency {currency}")
+        note = " (price unavailable, PnL omitted)" if price_missing else ""
+        return [
+            "- Position context: " + "; ".join(parts) + note,
+            "- Position rule: make the hold/add/reduce/stop-loss judgement from this "
+            "position's quantity and cost; the position-holder advice must cite the "
+            "cost basis and unrealized PnL instead of generic wording.",
+        ]
+
+    parts = []
+    if quantity:
+        parts.append(f"数量 {quantity}")
+    if avg_cost:
+        parts.append(f"平均成本 {avg_cost}")
+    if total_cost:
+        parts.append(f"持仓成本 {total_cost}")
+    if pnl:
+        pnl_text = f"浮动盈亏 {pnl}"
+        if pnl_pct:
+            pnl_text += f"（{pnl_pct}%）"
+        parts.append(pnl_text)
+    if currency:
+        parts.append(f"币种 {currency}")
+    note = "（现价不可用，浮动盈亏暂缺）" if price_missing else ""
+    return [
+        "- 持仓上下文：" + "；".join(parts) + note,
+        "- 持仓规则：必须基于上述数量与成本判断持有/加仓/减仓/止损/止盈；"
+        "「持仓者建议」要引用具体成本与浮动盈亏，不得只给泛化建议。",
+    ]
+
+
+def _format_scalar(value: Any) -> str:
+    """Format a portfolio item value for the prompt (numbers trimmed, text redacted)."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, (int, float)):
+        text = f"{float(value):.4f}".rstrip("0").rstrip(".")
+        if text in {"", "-0"}:
+            text = "0"
+        return text
+    return _safe_text(str(value))
 
 
 def _subject_lines(payload: Dict[str, Any], *, lang: str) -> List[str]:

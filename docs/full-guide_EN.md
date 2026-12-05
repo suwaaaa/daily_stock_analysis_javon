@@ -1783,6 +1783,8 @@ A: Check if Actions is enabled, and if cron expression is correct (note it's UTC
 ### Daily analysis with real holdings
 
 - `python main.py --with-portfolio` reads the held quantity, average cost, total cost and unrealized PnL of each target from the local portfolio ledger and injects them as the low-sensitivity `portfolio_context` of that analysis.
+- The portfolio block is the only context block whose values reach the prompt: quantity, cost and PnL are rendered and the position-holder advice must cite them instead of generic wording.
+- When a holdings payload is dispatched (`PORTFOLIO_HOLDINGS_JSON`), its symbols are merged into the run's analysis targets, so a position outside `STOCK_LIST` is still analysed instead of silently ignored.
 - Only currently held stocks receive the context; watchlist entries without a position keep the plain prompt and unchanged report structure.
 - An unavailable ledger, a resolution error or no matching position degrades to the ordinary analysis and never aborts the run.
 - The flag only affects CLI / `--schedule` batch runs. The per-position analysis on the `/portfolio` page always carries the context and does not depend on it.
