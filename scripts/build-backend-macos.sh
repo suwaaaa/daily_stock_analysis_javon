@@ -41,23 +41,24 @@ fi
 log "Installing backend dependencies..."
 "${PYTHON_BIN}" -m pip install -r "${ROOT_DIR}/requirements.txt"
 
-log "Ensuring FXMacroData client availability..."
+log "Ensuring FXMacroData client availability (optional)..."
 # requirements.txt marks this wheel python_version < "3.12" (Vercel's uv lock cannot
-# resolve it), while these packaging jobs run 3.12. Install it explicitly so the
-# frozen agent tool-registry probe can import src.agent.factory.
+# resolve it), while these packaging jobs run 3.12. The published release URL has
+# answered with an HTML error page instead of a wheel, so this step is best effort:
+# src/agent/tools/fxmacrodata_tools.py treats the client as optional and the packaged
+# tool-registry probe must keep passing without it.
 if ! "${PYTHON_BIN}" -c "import fxmacrodata_public" >/dev/null 2>&1; then
   FX_SPEC="$(grep -E '^fxmacrodata-public-client[[:space:]]*@' "${ROOT_DIR}/requirements.txt" | head -n1 | sed -E 's/[[:space:]]*;.*$//')"
   if [[ -z "${FX_SPEC}" ]]; then
-    echo "ERROR: fxmacrodata-public-client requirement not found in requirements.txt."
-    exit 1
+    echo "WARNING: fxmacrodata-public-client requirement not found in requirements.txt; continuing without the optional client."
+  else
+    log "  requirements.txt skips this wheel on Python 3.12; trying to install it explicitly."
+    "${PYTHON_BIN}" -m pip install --no-deps "${FX_SPEC}" || \
+      echo "WARNING: fxmacrodata-public-client install failed; continuing without the optional client."
   fi
-  log "  requirements.txt skips this wheel on Python 3.12; installing it explicitly."
-  "${PYTHON_BIN}" -m pip install --no-deps "${FX_SPEC}"
 fi
-"${PYTHON_BIN}" -c "import fxmacrodata_public" || {
-  echo "ERROR: fxmacrodata_public is not importable; the frozen agent tool registry probe would fail."
-  exit 1
-}
+"${PYTHON_BIN}" -c "import fxmacrodata_public" >/dev/null 2>&1 || \
+  echo "WARNING: fxmacrodata_public is not importable; FXMacroData tools stay disabled in the packaged app." 
 
 log "Checking python-multipart availability..."
 "${PYTHON_BIN}" -c "import multipart, multipart.multipart"
@@ -142,12 +143,15 @@ for module in "${hidden_imports[@]}"; do
 done
 
 pushd "${ROOT_DIR}" >/dev/null
-cmd=("${PYTHON_BIN}" -m PyInstaller --name stock_analysis --onedir --noconfirm --noconsole --runtime-hook "${SCRIPT_DIR}/pyinstaller_runtime_compat.py" --add-data "static:static" --add-data "strategies:strategies" --add-data "src/assets/share_image:src/assets/share_image" --collect-data litellm --collect-data tiktoken --collect-data akshare --collect-data fxmacrodata_public)
+cmd=("${PYTHON_BIN}" -m PyInstaller --name stock_analysis --onedir --noconfirm --noconsole --runtime-hook "${SCRIPT_DIR}/pyinstaller_runtime_compat.py" --add-data "static:static" --add-data "strategies:strategies" --add-data "src/assets/share_image:src/assets/share_image" --collect-data litellm --collect-data tiktoken --collect-data akshare)
 cmd+=("--collect-all" "src.services.screening")
 cmd+=("--collect-all" "futu")
 cmd+=("--collect-all" "py_mini_racer")
 cmd+=("--collect-all" "fin_primitives")
 cmd+=("--add-data" "src/services/screening/strategies:src/services/screening/strategies")
+if "${PYTHON_BIN}" -c "import fxmacrodata_public" >/dev/null 2>&1; then
+  cmd+=("--collect-data" "fxmacrodata_public")
+fi
 cmd+=("${hidden_import_args[@]}" "main.py")
 
 echo "Running: ${cmd[*]}"

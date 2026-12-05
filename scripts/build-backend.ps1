@@ -46,10 +46,12 @@ if ($LASTEXITCODE -ne 0) {
   throw "pip install -r requirements.txt failed with exit code $LASTEXITCODE."
 }
 
-Write-Host 'Ensuring FXMacroData client availability...'
+Write-Host 'Ensuring FXMacroData client availability (optional)...'
 # requirements.txt marks this wheel python_version < "3.12" (Vercel's uv lock cannot
-# resolve it), while these packaging jobs run 3.12. Install it explicitly so the
-# frozen agent tool-registry probe can import src.agent.factory.
+# resolve it), while these packaging jobs run 3.12. The published release URL has
+# answered with an HTML error page instead of a wheel, so this step is best effort:
+# src/agent/tools/fxmacrodata_tools.py treats the client as optional and the packaged
+# tool-registry probe must keep passing without it.
 if (-not (Test-PythonCode -Python $pythonBin -Code "import fxmacrodata_public")) {
   $fxSpec = $null
   foreach ($line in Get-Content 'requirements.txt') {
@@ -59,16 +61,17 @@ if (-not (Test-PythonCode -Python $pythonBin -Code "import fxmacrodata_public"))
     }
   }
   if (-not $fxSpec) {
-    throw 'fxmacrodata-public-client requirement not found in requirements.txt.'
-  }
-  Write-Host '  requirements.txt skips this wheel on Python 3.12; installing it explicitly.'
-  & $pythonBin -m pip install --no-deps $fxSpec
-  if ($LASTEXITCODE -ne 0) {
-    throw "fxmacrodata-public-client install failed with exit code $LASTEXITCODE."
+    Write-Warning 'fxmacrodata-public-client requirement not found in requirements.txt; continuing without the optional client.'
+  } else {
+    Write-Host '  requirements.txt skips this wheel on Python 3.12; trying to install it explicitly.'
+    & $pythonBin -m pip install --no-deps $fxSpec
+    if ($LASTEXITCODE -ne 0) {
+      Write-Warning "fxmacrodata-public-client install failed with exit code $LASTEXITCODE; continuing without the optional client."
+    }
   }
 }
 if (-not (Test-PythonCode -Python $pythonBin -Code "import fxmacrodata_public")) {
-  throw 'fxmacrodata_public is not importable; the frozen agent tool registry probe would fail.'
+  Write-Warning 'fxmacrodata_public is not importable; FXMacroData tools stay disabled in the packaged app.'
 }
 
 Write-Host 'Checking python-multipart availability...'
@@ -175,12 +178,14 @@ $pyInstallerArgs = @(
   '--collect-data', 'litellm',
   '--collect-data', 'tiktoken',
   '--collect-data', 'akshare',
-  '--collect-data', 'fxmacrodata_public',
   '--collect-all', 'py_mini_racer',
   '--collect-all', 'fin_primitives',
   '--collect-all', 'src.services.screening',
   '--collect-all', 'futu'
 )
+if (Test-PythonCode -Python $pythonBin -Code "import fxmacrodata_public") {
+  $pyInstallerArgs += @('--collect-data', 'fxmacrodata_public')
+}
 $pyInstallerArgs += $hiddenImportArgs
 $pyInstallerArgs += 'main.py'
 

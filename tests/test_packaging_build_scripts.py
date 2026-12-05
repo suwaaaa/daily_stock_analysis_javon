@@ -93,21 +93,28 @@ def test_backend_build_collects_and_probes_miniracer(filename: str) -> None:
 def test_backend_build_collects_fxmacrodata_data_and_probes_tool_registry(filename: str) -> None:
     script = _read_text(REPO_ROOT / "scripts" / filename)
     if filename.endswith(".ps1"):
-        assert "'--collect-data', 'fxmacrodata_public'" in script
+        assert "if (Test-PythonCode -Python $pythonBin -Code \"import fxmacrodata_public\")" in script
+        assert "$pyInstallerArgs += @('--collect-data', 'fxmacrodata_public')" in script
         assert "'src.agent.factory'" in script
     else:
-        assert "--collect-data fxmacrodata_public" in script
+        assert 'cmd+=("--collect-data" "fxmacrodata_public")' in script
         assert 'DSA_PACKAGED_IMPORT_PROBE="src.agent.factory"' in script
 
 
 @pytest.mark.parametrize("filename", ["build-backend.ps1", "build-backend-macos.sh"])
 def test_backend_build_installs_fxmacrodata_wheel_on_python_312(filename: str) -> None:
-    """requirements.txt skips the wheel on 3.12; the packaging jobs must add it back."""
+    """requirements.txt skips the wheel on 3.12; packaging retries it without hard-failing.
+
+    The published release URL has answered with an HTML error page instead of a wheel,
+    so a failed install must degrade to disabled FXMacroData tools, not break the build.
+    """
     script = _read_text(REPO_ROOT / "scripts" / filename)
     assert "fxmacrodata-public-client" in script
     assert "import fxmacrodata_public" in script
     assert "--no-deps" in script
     assert "requirements.txt skips this wheel on Python 3.12" in script
+    assert "continuing without the optional client" in script
+    assert "fxmacrodata_public is not importable; the frozen agent tool registry probe would fail" not in script
 
 
 @pytest.mark.parametrize("filename", ["build-backend.ps1", "build-backend-macos.sh"])

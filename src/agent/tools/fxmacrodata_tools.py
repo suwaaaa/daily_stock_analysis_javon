@@ -1,13 +1,22 @@
 """Public macroeconomic tools consumed by the stock analysis agent."""
 
+from __future__ import annotations
+
 from copy import deepcopy
 import logging
 import os
 
-from fxmacrodata_public import FXMacroDataClient, list_operations
+try:  # optional dependency: Vercel (Python 3.12) and frozen desktop builds may omit it
+    from fxmacrodata_public import FXMacroDataClient, list_operations
+except Exception:  # pragma: no cover - exercised only when the wheel is absent
+    FXMacroDataClient = None  # type: ignore[assignment]
+    list_operations = None  # type: ignore[assignment]
+
 from src.agent.tools.registry import ToolDefinition, ToolParameter, ToolPolicy
 
 logger = logging.getLogger(__name__)
+
+FXMACRODATA_AVAILABLE = list_operations is not None
 
 
 class FXMacroDataTool(ToolDefinition):
@@ -29,6 +38,8 @@ def _available_operations() -> list:
     (for example a frozen build without that data) leaves the FXMacroData tools
     unavailable instead of breaking the whole agent tool registry.
     """
+    if list_operations is None:
+        return []
     try:
         return list(list_operations())
     except Exception:
