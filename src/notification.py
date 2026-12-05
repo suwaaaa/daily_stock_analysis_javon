@@ -1771,6 +1771,66 @@ class NotificationService(
                 if one_sentence:
                     lines.append(f"📌 **{one_sentence[:80]}**")
                     lines.append("")
+
+                # 技术面速览（均线排列 / 量能 / 筹码健康）
+                # 精简版原本只保留核心结论，导致企业微信看不到技术面；这里补一
+                # 行结构化摘要，优先用 dashboard 数据，缺失时回退模型分析文本。
+                data_persp = dashboard.get('data_perspective', {}) if dashboard else {}
+                if isinstance(data_persp, dict) and data_persp:
+                    tech_parts = []
+                    trend_data = data_persp.get('trend_status') or {}
+                    ma_text = str(getattr(result, 'ma_analysis', '') or '').strip()
+                    if isinstance(trend_data, dict) and trend_data.get('ma_alignment'):
+                        bullish = (
+                            f"✅ {labels['yes_label']}"
+                            if trend_data.get('is_bullish', False)
+                            else f"❌ {labels['no_label']}"
+                        )
+                        detail = f"📈 {labels['ma_alignment_label']}: {trend_data.get('ma_alignment')}"
+                        if trend_data.get('trend_score') is not None:
+                            detail += f" | {labels['trend_strength_label']}: {trend_data.get('trend_score')}/100"
+                        tech_parts.append(f"{detail} | {bullish}")
+                    elif ma_text:
+                        tech_parts.append(f"📈 {ma_text[:40]}")
+
+                    vol_data = data_persp.get('volume_analysis') or {}
+                    vol_text = str(getattr(result, 'volume_analysis', '') or '').strip()
+                    if isinstance(vol_data, dict) and vol_data.get('volume_ratio') is not None:
+                        vol_detail = (
+                            f"📊 {labels['volume_label']}: {labels['volume_ratio_label']} "
+                            f"{vol_data.get('volume_ratio')} ({vol_data.get('volume_status', '')})"
+                        )
+                        if vol_data.get('turnover_rate') is not None:
+                            vol_detail += f" | {labels['turnover_rate_label']} {vol_data.get('turnover_rate')}%"
+                        tech_parts.append(vol_detail)
+                    elif vol_text:
+                        tech_parts.append(f"📊 {vol_text[:40]}")
+
+                    chip_data = data_persp.get('chip_structure') or {}
+                    if isinstance(chip_data, dict) and chip_data:
+                        if is_chip_structure_unavailable(chip_data):
+                            tech_parts.append(
+                                f"🔍 {labels['chip_label']}: "
+                                f"{get_chip_unavailable_reason(chip_data, report_language)}"
+                            )
+                        else:
+                            chip_health = localize_chip_health(
+                                chip_data.get('chip_health', 'N/A'), report_language
+                            )
+                            tech_parts.append(
+                                f"🔍 {labels['chip_label']}: "
+                                f"{chip_data.get('profit_ratio', 'N/A')} | "
+                                f"{chip_data.get('avg_cost', 'N/A')} | "
+                                f"{chip_data.get('concentration', 'N/A')} {chip_health}"
+                            )
+                    else:
+                        chip_reason = get_chip_unavailable_reason(data_persp, report_language)
+                        if chip_reason:
+                            tech_parts.append(f"🔍 {labels['chip_label']}: {chip_reason}")
+                    if tech_parts:
+                        lines.extend(tech_parts)
+                        lines.append("")
+
                 # 重要信息区（舆情+基本面）
                 info_lines = []
 
