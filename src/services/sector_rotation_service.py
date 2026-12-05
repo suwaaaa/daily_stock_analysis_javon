@@ -16,6 +16,7 @@ writing zeros, and persistence failures never break the CLI.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import date, datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
@@ -57,6 +58,24 @@ def _pick_column(columns: Sequence[str], *needles: str) -> Optional[str]:
     return None
 
 
+_FETCH_ATTEMPTS = 2
+_FETCH_RETRY_DELAY_SECONDS = 1.0
+
+
+def _fetch_with_retry(label: str, fetch: Callable[[], Any], attempts: int = _FETCH_ATTEMPTS) -> Any:
+    """Call *fetch* a few times before giving up; East Money throttles shared runner IPs."""
+    last_error: Optional[BaseException] = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            return fetch()
+        except Exception as exc:  # pragma: no cover - network dependent
+            last_error = exc
+            logger.warning("%s failed (attempt %s/%s): %s", label, attempt, attempts, exc)
+            if attempt < attempts:
+                time.sleep(_FETCH_RETRY_DELAY_SECONDS)
+    raise RotationUnavailable(f"{label} unavailable: {last_error}") from last_error
+
+
 def default_fetch_sector_rows() -> List[Dict[str, Any]]:
     """Read one day of sector performance and fund flow from AkShare.
 
@@ -72,9 +91,9 @@ def default_fetch_sector_rows() -> List[Dict[str, Any]]:
     source_count = 0
 
     try:
-        board = ak.stock_board_industry_name_em()
-    except Exception as exc:
-        logger.warning("Sector board fetch failed: %s", exc)
+        board = _fetch_with_retry("Sector board fetch", ak.stock_board_industry_name_em)
+    except RotationUnavailable as exc:
+        logger.warning("Sector board rows unavailable: %s", exc)
         board = None
 
     if board is not None and not getattr(board, "empty", True):
@@ -91,9 +110,12 @@ def default_fetch_sector_rows() -> List[Dict[str, Any]]:
 
     for indicator, key in (("5日", "pct_5d"), ("10日", "pct_20d")):
         try:
-            flow = ak.stock_sector_fund_flow_rank(indicator=indicator, sector_type="行业资金流")
-        except Exception as exc:
-            logger.warning("Sector fund flow fetch failed (%s): %s", indicator, exc)
+            flow = _fetch_with_retry(
+                f"Sector fund flow ({indicator})",
+                lambda: ak.stock_sector_fund_flow_rank(indicator=indicator, sector_type="行业资金流"),
+            )
+        except RotationUnavailable as exc:
+            logger.warning("%s", exc)
             continue
         if flow is None or getattr(flow, "empty", True):
             continue
