@@ -500,8 +500,28 @@ th{{background:#f6f8fa;font-weight:600}}
 td.pos{{max-width:260px;overflow:hidden;text-overflow:ellipsis}}
 .empty{{color:#57606a;font-size:13px}}
 .meta{{color:#57606a;font-size:12px}}
+.legend{{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px}}
+.legend summary{{cursor:pointer;color:#1f6feb;font-weight:600}}
+.legend dl{{margin:6px 0 0}}
+.legend dt{{font-weight:600;margin-top:6px}}
+.legend dd{{margin:0;color:#57606a}}
 </style></head><body>
 <h1>分析历史归档</h1>
+<details class='legend'>
+<summary>指标说明</summary>
+<dl>
+<dt>趋势</dt><dd>技术面趋势判断（多头 / 震荡 / 空头），由均线排列与动量综合得出。</dd>
+<dt>评分</dt><dd>综合情绪评分（0-100），越高越偏多，40 以下偏谨慎。</dd>
+<dt>建议</dt><dd>当日操作建议（买入 / 持有 / 观望 / 减仓等），来自决策护栏后的结论。</dd>
+<dt>均线</dt><dd>均线排列状态（多头排列 / 空头排列 / 纠缠），反映短中期持仓成本关系。</dd>
+<dt>量比</dt><dd>当日成交量 ÷ 过去 5 日平均成交量；大于 1 为放量，小于 1 为缩量。</dd>
+<dt>筹码</dt><dd>筹码集中度健康度（集中 / 发散 / 不可用），由筹码分布数据计算；未启用数据源时显示不可用。</dd>
+<dt>ATR</dt><dd>平均真实波幅（Average True Range）占价格百分比：近 14 日真实波幅均值 ÷ 现价，衡量波动幅度与风险，数值越大波动越剧烈，常作止损距离参考。</dd>
+<dt>60日回撤</dt><dd>现价相对近 60 日最高价的跌幅百分比，衡量阶段回撤深度。</dd>
+<dt>持仓</dt><dd>该股在持仓台账中的持仓数量 / 成本 / 浮盈，仅持仓股票显示。</dd>
+</dl>
+<p class='meta'>显示 “-” 表示该指标本次不可用，不会用 0 或估算值代替。</p>
+</details>
 {body}
 </body></html>"""
 

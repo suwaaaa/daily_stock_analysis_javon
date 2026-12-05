@@ -115,6 +115,8 @@ class HistoryPageTest(unittest.TestCase):
         self.assertIn("600519", response.text)
         self.assertIn("多头排列", response.text)
         self.assertIn("2.1", response.text)
+        self.assertIn("指标说明", response.text)
+        self.assertIn("平均真实波幅", response.text)
         self.assertIn(vercel_app._HISTORY_VIEW_COOKIE, response.cookies)
 
     def test_cookie_allows_access_without_query_token(self) -> None:
