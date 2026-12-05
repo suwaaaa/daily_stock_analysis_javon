@@ -200,6 +200,64 @@ def default_fetch_sector_rows() -> List[Dict[str, Any]]:
     raise RotationUnavailable("No sector data source returned rows (" + "; ".join(errors) + ")")
 
 
+def _compound(pcts: Sequence[float]) -> float:
+    """Compound a sequence of daily percentage moves into one percentage."""
+    factor = 1.0
+    for pct in pcts:
+        factor *= 1.0 + pct / 100.0
+    return (factor - 1.0) * 100.0
+
+
+def _filled_leg(
+    row: Dict[str, Any],
+    history: Dict[str, Dict[str, Optional[float]]],
+    dates: List[str],
+    sessions: int,
+) -> Optional[float]:
+    """Recompound *sessions* daily moves ending today for one sector."""
+    pct_1d = _as_float(row.get("pct_1d"))
+    if pct_1d is None or len(dates) + 1 < sessions:
+        return None
+    sector = str(row.get("sector") or "").strip()
+    series = [pct_1d]
+    for day in dates[: sessions - 1]:
+        value = history.get(day, {}).get(sector)
+        if value is None:
+            return None
+        series.append(value)
+    return _compound(series)
+
+
+def fill_rolling_legs(
+    rows: Iterable[Dict[str, Any]],
+    history: Iterable[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Fill missing 5/10-day legs from stored snapshots of the same sector.
+
+    Source values always win; only ``None`` legs are recompounded from our own
+    daily history. A gap in the history leaves the leg ``None`` (rendered "-")
+    instead of guessing across missing sessions.
+    """
+    per_date: Dict[str, Dict[str, Optional[float]]] = {}
+    for item in history:
+        day = str(item.get("trade_date") or "")[:10]
+        if not day:
+            continue
+        per_date.setdefault(day, {})[str(item.get("sector") or "").strip()] = _as_float(
+            item.get("pct_1d")
+        )
+    dates = sorted(per_date.keys(), reverse=True)
+    filled: List[Dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        if _as_float(item.get("pct_5d")) is None:
+            item["pct_5d"] = _filled_leg(item, per_date, dates, 5)
+        if _as_float(item.get("pct_20d")) is None:
+            item["pct_20d"] = _filled_leg(item, per_date, dates, 10)
+        filled.append(item)
+    return filled
+
+
 def _momentum(row: Dict[str, Any]) -> float:
     """Blend of the 5-day and 1-day moves; missing legs fall back to the other."""
     pct_5d = _as_float(row.get("pct_5d"))
@@ -277,6 +335,9 @@ def run_sector_rotation(
         for item in repository.rotation_before(trade_date)
         if isinstance(item, dict) and item.get("rank") is not None
     }
+
+    history = repository.recent_rotation_moves(trade_date, days=10)
+    raw_rows = fill_rolling_legs(raw_rows, history)
 
     ranked = compute_rotation(raw_rows, previous)
     written = repository.upsert_sector_rotation(trade_date, ranked)

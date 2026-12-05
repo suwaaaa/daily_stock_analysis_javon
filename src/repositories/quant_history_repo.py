@@ -216,6 +216,40 @@ class QuantHistoryRepository:
             logger.warning("Failed to read sector rotation: %s", exc)
             return []
 
+    def recent_rotation_moves(self, before: Any, days: int = 10) -> List[Dict[str, Any]]:
+        """Return ``pct_1d`` rows for the newest *days* sessions before *before*.
+
+        Price-only sources (Sina/THS) do not expose 5/10-day legs, so the service
+        recompounds these stored daily moves instead of leaving the column blank
+        forever. Ordered newest first, one dict per (date, sector) pair.
+        """
+        day = parse_trade_date(before)
+        if day is None:
+            return []
+        try:
+            with self.db.session_scope() as session:
+                dates = [
+                    row[0]
+                    for row in session.query(SectorRotationDailyRecord.trade_date)
+                    .filter(SectorRotationDailyRecord.trade_date < day)
+                    .distinct()
+                    .order_by(SectorRotationDailyRecord.trade_date.desc())
+                    .limit(max(1, int(days)))
+                    .all()
+                ]
+                if not dates:
+                    return []
+                rows = (
+                    session.query(SectorRotationDailyRecord)
+                    .filter(SectorRotationDailyRecord.trade_date.in_(dates))
+                    .order_by(SectorRotationDailyRecord.trade_date.desc())
+                    .all()
+                )
+                return [self._row_to_dict(row) for row in rows]
+        except Exception as exc:  # pragma: no cover - defensive fail-open
+            logger.warning("Failed to read sector rotation history: %s", exc)
+            return []
+
     def rotation_before(self, trade_date: Any) -> List[Dict[str, Any]]:
         """Return the snapshot of the newest day strictly before *trade_date*."""
         day = parse_trade_date(trade_date)

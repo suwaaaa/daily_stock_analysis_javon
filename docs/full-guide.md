@@ -2102,7 +2102,7 @@ GitHub Actions 每次运行都是全新 workspace，`data/stock_analysis.db` 跑
 - 历史序列**不随每日分析写入**（`QUANT_HISTORY_ENABLED=false`，默认关闭）：每日跑批只产出当日报告，序列改由手动触发回填，避免把盘中/跨时点的半日 bar 混进同一条序列。
 - 手动触发有两个入口，二者都只写量化序列、不调用 LLM、不发送推送：
   - 本地：`python main.py --quant --quant-days 60`（按 `STOCK_LIST` 或 `--stocks` 回填最近 60 个交易日的因子并结算到期展望）；`python main.py --quant --quant-settle-only` 只结算已到期展望。
-  - 板块轮动：`python main.py --sector-rotation` 抓取当日行业板块涨跌与 5 日主力资金净流入，按 5 日/1 日动量混合排序，并与上一快照比较得到排名变化与相位（加速 / 退潮 / 蓄势 / 分歧）；数据源按东财行业板块 → 新浪行业 → 同花顺行业依次回退（东财提供 1/5/10 日涨跌幅与主力净流入，后两者只有当日涨跌幅，缺失项保持「-」）；全部不可用时直接报「数据不可用」并以非零退出，不写 0 或估算值。
+  - 板块轮动：`python main.py --sector-rotation` 抓取当日行业板块涨跌与 5 日主力资金净流入，按 5 日/1 日动量混合排序，并与上一快照比较得到排名变化与相位（加速 / 退潮 / 蓄势 / 分歧）；数据源按东财行业板块 → 新浪行业 → 同花顺行业依次回退（东财提供 1/5/10 日涨跌幅与主力净流入，后两者只有当日涨跌幅，缺失项保持「-」，并优先用已入库的连续快照复合补算 5/10 日涨跌幅，不足 5/10 个交易日仍显示「-」）；全部不可用时直接报「数据不可用」并以非零退出，不写 0 或估算值。
   - Vercel：`POST /api/quant/run?token=<CRON_SECRET>` 派发 `mode=quant` 的 GitHub Actions 跑批；跑完由 `scripts/export_quant_for_archive.py` 把当日快照推送到 `POST /api/quant/sync`（Bearer `HISTORY_SYNC_TOKEN`），按 `quant:day:<交易日>` 存 Upstash、`quant:index` 记索引，`GET /api/quant/series?code=600519&token=<HISTORY_VIEW_TOKEN>` 可取回单只标的序列。同一份载荷里的 `rotation` 数组（板块轮动快照）单独入 `quant:rotation:<轮动日>` 并记 `quant:rotation:index`，`/overview` 的「板块轮动」区块按轮动自己的交易日读取；量化归档步骤中轮动失败只跳过轮动，不阻断量化快照同步。
 - 结算口径：展望到期后按后续第 `horizon_days` 根日线收盘价计算实际涨跌，±2% 以外分别记为偏多/偏空命中，带内记为震荡命中；结果回填 `outlook_forecasts.settled_close / realized_return_pct / hit`。
 - 显式设置 `QUANT_HISTORY_ENABLED=true` 时，每日分析恢复"追加当日一行"，供仍需要连续日更的部署使用。

@@ -1099,6 +1099,7 @@ def _rotation_rows_html(rows: List[Dict[str, Any]]) -> str:
             f"<td>{_fmt(item.get('sector'))}</td>"
             f"<td>{_fmt(item.get('pct_1d'), '%')}</td>"
             f"<td>{_fmt(item.get('pct_5d'), '%')}</td>"
+            f"<td>{_fmt(item.get('pct_20d'), '%')}</td>"
             f"<td>{_fmt(item.get('net_inflow_yi'))}</td>"
             f"<td>{change_text}</td>"
             f"<td>{html.escape(_PHASE_LABELS.get(phase, phase))}</td>"
@@ -1192,8 +1193,8 @@ def _render_overview_page(
     if rotation:
         rotation_block = (
             "<div class='wrap'><table><thead><tr>"
-            "<th>板块</th><th>1日</th><th>5日</th><th>5日主力净流入(亿)</th>"
-            "<th>排名变化</th><th>相位</th>"
+            "<th>板块</th><th>1日</th><th>5日</th><th>10日</th>"
+            "<th>5日主力净流入(亿)</th><th>排名变化</th><th>相位</th>"
             "</tr></thead><tbody>"
             f"{_rotation_rows_html(rotation[:30])}</tbody></table></div>"
         )

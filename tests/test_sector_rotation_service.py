@@ -15,6 +15,7 @@ from src.services.sector_rotation_service import (
     PHASE_FADING,
     RotationUnavailable,
     compute_rotation,
+    fill_rolling_legs,
     run_sector_rotation,
 )
 from src.storage import DatabaseManager
@@ -163,4 +164,33 @@ class SectorSourceFallbackTest(unittest.TestCase):
         self.assertEqual([item["sector"] for item in ranked], ["银行", "半导体"])
         self.assertIsNone(ranked[0]["pct_5d"])
         self.assertIsNone(ranked[0]["net_inflow_yi"])
+
+class RollingLegBackfillTest(unittest.TestCase):
+    """Sina/THS only expose 1-day moves; stored snapshots recompound the rest."""
+
+    def _history(self, days: int, pct: float = 1.0) -> list:
+        return [
+            {"trade_date": f"2026-12-{day:02d}", "sector": "银行", "pct_1d": pct}
+            for day in range(1, days + 1)
+        ]
+
+    def test_recompounds_five_sessions_including_today(self) -> None:
+        history = self._history(4)
+        rows = fill_rolling_legs([_row("银行", pct_1d=1.0)], history)
+        self.assertAlmostEqual(rows[0]["pct_5d"], 5.101, places=3)
+
+    def test_leaves_leg_blank_until_enough_sessions(self) -> None:
+        rows = fill_rolling_legs([_row("银行", pct_1d=1.0)], self._history(2))
+        self.assertIsNone(rows[0]["pct_5d"])
+        self.assertIsNone(rows[0]["pct_20d"])
+
+    def test_source_value_wins_over_recompounded_one(self) -> None:
+        rows = fill_rolling_legs([_row("银行", pct_1d=1.0, pct_5d=3.3)], self._history(4))
+        self.assertAlmostEqual(rows[0]["pct_5d"], 3.3)
+
+    def test_missing_session_leaves_leg_blank(self) -> None:
+        history = self._history(4)
+        history[2]["sector"] = "半导体"
+        rows = fill_rolling_legs([_row("银行", pct_1d=1.0)], history)
+        self.assertIsNone(rows[0]["pct_5d"])
 
