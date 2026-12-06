@@ -27,7 +27,7 @@
         │  Vercel（Hobby）          │ ───────────dispatch──────────▶ ┌─────────────────────────┐
         │  • /api/cron/daily-analysis│                                │  GitHub Actions         │
         │  • /api/telegram/webhook  │ ◀──────────归档 POST────────── │  每日股票分析            │
-        │  • /history 只读历史页     │                                │  抓行情 / 新闻 / 基本面  │
+        │  • /overview 总览+归档页   │                                │  抓行情 / 新闻 / 基本面  │
         │  • Upstash KV 存储        │                                │  LLM 分析 → 报告         │
         └───────────┬──────────────┘                                └───────────┬─────────────┘
                     │                                                            │
@@ -47,7 +47,7 @@
 | 持仓联动分析 | 每日分析自动带上持仓数量 / 成本 / 浮盈，持仓股票即使不在自选也会被纳入；持仓从 Upstash KV 或本地台账读取 |
 | 持仓图片入库 | 手机把东方财富持仓截图发给 Telegram bot 即写入云端；或本地 `scripts/import_portfolio_screenshot.py` 导入 |
 | 只读总览页 | 浏览器用 token 打开 `/overview`：持仓、最新量化因子、板块轮动与历史趋势一页看完；每块都带可展开的「指标说明」，解释各列口径 |
-| 历史归档只读页 | Actions 跑完把当日结果 POST 到 Vercel（Upstash），浏览器用 token 打开 `/history` 翻看趋势、评分、均线、量比、筹码、ATR、60 日回撤 |
+| 历史归档只读页 | Actions 跑完把当日结果 POST 到 Vercel（Upstash），浏览器用 token 打开 `/overview?tab=history` 翻看趋势、评分、均线、量比、筹码、ATR、60 日回撤 |
 | 板块轮动快照 | `python main.py --sector-rotation` 采集当日板块涨跌与资金流并入库；数据源按东财 → 新浪 → 同花顺回退，缺失指标显示「-」，不补 0 或估算 |
 | 确定性回补 | LLM 漏写业绩预期时，用已披露的业绩预告 / 快报补齐并标注 `earnings_outlook_source=fundamental_pipeline`，避免整段消失 |
 | Web / 桌面工作台 | 手动分析、任务进度、历史报告、完整 Markdown、回测、持仓、配置管理、浅色 / 深色主题（React + Electron） |
@@ -104,7 +104,7 @@ AI 模型（至少一个）：
 
 **4. 手动跑一次**：`Actions` → `每日股票分析` → `Run workflow`。输入项：`运行模式`（默认 `full`）、`强制运行`（跳过交易日检查）、`持仓快照 JSON`（Vercel 派发时自动填，手工触发留空）。
 
-> 筹码分布在 Actions 中默认关闭（`ENABLE_CHIP_DISTRIBUTION=false`，接口不稳定会拖慢分析）。需要时在 `Variables` 里设为 `true`，否则报告与 `/history` 的筹码列为「不可用」。
+> 筹码分布在 Actions 中默认关闭（`ENABLE_CHIP_DISTRIBUTION=false`，接口不稳定会拖慢分析）。需要时在 `Variables` 里设为 `true`，否则报告与 `/overview?tab=history` 的筹码列为「不可用」。
 
 ### 方式二：Vercel 云端（定时派发 + 持仓截图 + 历史归档，可选）
 
@@ -273,7 +273,7 @@ python scripts/import_portfolio_screenshot.py ~/Desktop/eastmoney.png --apply  #
 
 - **报告 / 历史页的筹码列是「不可用」？** Actions 默认 `ENABLE_CHIP_DISTRIBUTION=false`，在仓库 `Variables` 里设为 `true` 后重跑。
 - **业绩预期一栏时有时无？** 优先用模型输出；模型没写时用 AkShare 已披露的业绩预告 / 快报补齐并标 `earnings_outlook_source=fundamental_pipeline`；两者都没有才省略。
-- **`/history` 打不开或空白？** 先确认 `HISTORY_VIEW_TOKEN` 正确、Upstash 已连通、至少有一次归档写成功；token 首次访问会种 Cookie，之后可省略。
+- **`/overview?tab=history` 打不开或空白？**（旧 `/history` 链接会自动跳转到这里） 先确认 `HISTORY_VIEW_TOKEN` 正确、Upstash 已连通、至少有一次归档写成功；token 首次访问会种 Cookie，之后可省略。
 - **免费行情源报错 / 限流？** 属于上游波动，配置 `TICKPLUS_API_KEY`（A 股）或 `TUSHARE_TOKEN` 可显著提升稳定性。
 - **Vercel 部署后模型调用失败？** Vercel 函数只做轻量调度；若把重分析放上去会超时，分析请在 Actions 或本地跑。
 

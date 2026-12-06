@@ -106,10 +106,27 @@ class HistoryPageTest(unittest.TestCase):
             self.assertEqual(self.client.get("/history").status_code, 403)
             self.assertEqual(self.client.get("/history?token=wrong").status_code, 403)
 
-    def test_page_renders_records_and_sets_cookie(self) -> None:
+    def _follow(self, location: str):
+        joiner = "&" if "?" in location else "?"
+        return self.client.get(f"{location}{joiner}token={VIEW_TOKEN}")
+
+    def test_page_redirects_to_merged_overview_tab(self) -> None:
         with patch.object(vercel_app, "kv_configured", return_value=True), \
              patch.object(vercel_app, "load_history_runs", return_value=self.runs):
-            response = self.client.get(f"/history?token={VIEW_TOKEN}")
+            response = self.client.get(
+                f"/history?token={VIEW_TOKEN}&code=600519", follow_redirects=False
+            )
+
+        self.assertEqual(response.status_code, 307)
+        location = response.headers["location"]
+        self.assertTrue(location.startswith("/overview?tab=history"))
+        self.assertIn("code=600519", location)
+        self.assertIn(vercel_app._HISTORY_VIEW_COOKIE, response.cookies)
+
+    def test_merged_history_tab_renders_records(self) -> None:
+        with patch.object(vercel_app, "kv_configured", return_value=True), \
+             patch.object(vercel_app, "load_history_runs", return_value=self.runs):
+            response = self._follow("/overview?tab=history")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("600519", response.text)
@@ -117,22 +134,14 @@ class HistoryPageTest(unittest.TestCase):
         self.assertIn("2.1", response.text)
         self.assertIn("指标说明", response.text)
         self.assertIn("平均真实波幅", response.text)
-        self.assertIn(vercel_app._HISTORY_VIEW_COOKIE, response.cookies)
-
-    def test_cookie_allows_access_without_query_token(self) -> None:
-        with patch.object(vercel_app, "kv_configured", return_value=True), \
-             patch.object(vercel_app, "load_history_runs", return_value=self.runs):
-            self.client.cookies.set(vercel_app._HISTORY_VIEW_COOKIE, VIEW_TOKEN)
-            response = self.client.get("/history")
-
-        self.assertEqual(response.status_code, 200)
+        self.assertIn("href='/overview'", response.text)  # back to the overview tab
 
     def test_code_filter_narrows_records(self) -> None:
         other = dict(PAYLOAD["records"][0], code="000001", name="平安银行")
         runs = [dict(PAYLOAD, records=PAYLOAD["records"] + [other], _run_id="12345")]
         with patch.object(vercel_app, "kv_configured", return_value=True), \
              patch.object(vercel_app, "load_history_runs", return_value=runs):
-            response = self.client.get(f"/history?token={VIEW_TOKEN}&code=600519")
+            response = self._follow("/overview?tab=history&code=600519")
 
         self.assertIn("600519", response.text)
         self.assertNotIn("平安银行", response.text)

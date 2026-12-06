@@ -27,10 +27,11 @@ import logging
 import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 logger = logging.getLogger(__name__)
 
@@ -614,13 +615,32 @@ code{background:#eef1f4;border-radius:4px;padding:1px 4px;font-size:12px}
 """
 
 
-def _render_history_page(
+_HISTORY_LEGEND = """<details class='legend'>
+<summary>指标说明</summary>
+<dl>
+<dt>趋势</dt><dd>技术面趋势判断（多头 / 震荡 / 空头），由均线排列与动量综合得出。</dd>
+<dt>评分</dt><dd>综合情绪评分（0-100），越高越偏多，40 以下偏谨慎。</dd>
+<dt>建议</dt><dd>当日操作建议（买入 / 持有 / 观望 / 减仓等），来自决策护栏后的结论。</dd>
+<dt>均线</dt><dd>均线排列状态（多头排列 / 空头排列 / 纠缠），反映短中期持仓成本关系。</dd>
+<dt>量比</dt><dd>当日成交量 ÷ 过去 5 日平均成交量；大于 1 为放量，小于 1 为缩量。</dd>
+<dt>筹码</dt><dd>筹码集中度健康度（集中 / 发散 / 不可用），由筹码分布数据计算；未启用数据源时显示不可用。</dd>
+<dt>ATR</dt><dd>平均真实波幅（Average True Range）占价格百分比：近 14 日真实波幅均值 ÷ 现价，衡量波动幅度与风险，数值越大波动越剧烈，常作止损距离参考。</dd>
+<dt>60日回撤</dt><dd>现价相对近 60 日最高价的跌幅百分比，衡量阶段回撤深度。</dd>
+<dt>展望</dt><dd>未来 20 个交易日的三情景概率（偏多 / 震荡 / 偏空），由量化因子确定性推导，附支撑阻力与触发、失效条件；不等于确定性预测。</dd>
+<dt>持仓</dt><dd>该股在持仓台账中的持仓数量 / 成本 / 浮盈，仅持仓股票显示。</dd>
+</dl>
+<p class='meta'>显示 “-” 表示该指标本次不可用，不会用 0 或估算值代替。</p>
+</details>"""
+
+
+def _history_block(
     runs: List[Dict[str, Any]],
     selected: Optional[Dict[str, Any]],
     code_filter: str,
 ) -> str:
+    """Render the archive section shared by the merged page's history tab."""
     run_links = "".join(
-        "<a class='chip{active}' href='?run={run_id}{code}'>{label}</a>".format(
+        "<a class='chip{active}' href='?tab=history&run={run_id}{code}'>{label}</a>".format(
             active=" active" if selected and run.get("_run_id") == selected.get("_run_id") else "",
             run_id=html.escape(str(run.get("_run_id") or "")),
             code=f"&code={html.escape(code_filter)}" if code_filter else "",
@@ -641,48 +661,23 @@ def _render_history_page(
             if needle in str(record.get("code") or "").lower()
             or needle in str(record.get("name") or "").lower()
         ]
-    body = (
-        "<p class='empty'>还没有归档记录。每日分析完成后会自动同步到这里。</p>"
-        if not runs
-        else (
-            f"<div class='chips'>{run_links}</div>"
-            "<form method='get' class='filter'>"
-            f"<input type='hidden' name='run' value='{html.escape(str((selected or {}).get('_run_id') or ''))}'>"
-            "<input name='code' placeholder='按代码/名称筛选' "
-            f"value='{html.escape(code_filter)}'><button>筛选</button></form>"
-            "<div class='wrap'><table><thead><tr>"
-            "<th>时间</th><th>代码</th><th>名称</th><th>趋势</th><th>评分</th><th>建议</th>"
-            "<th>均线</th><th>量比</th><th>筹码</th><th>ATR</th><th>60日回撤</th><th>展望</th><th>持仓</th>"
-            "</tr></thead><tbody>"
-            f"{_history_rows_html(records[:200])}"
-            "</tbody></table></div>"
-            f"<p class='meta'>共 {len(records)} 条（最多显示 200 条）</p>"
-        )
+    if not runs:
+        return "<p class='empty'>还没有归档记录。每日分析完成后会自动同步到这里。</p>"
+    return (
+        f"<div class='chips'>{run_links}</div>"
+        "<form method='get' class='filter'>"
+        "<input type='hidden' name='tab' value='history'>"
+        f"<input type='hidden' name='run' value='{html.escape(str((selected or {}).get('_run_id') or ''))}'>"
+        "<input name='code' placeholder='按代码/名称筛选' "
+        f"value='{html.escape(code_filter)}'><button>筛选</button></form>"
+        "<div class='wrap'><table><thead><tr>"
+        "<th>时间</th><th>代码</th><th>名称</th><th>趋势</th><th>评分</th><th>建议</th>"
+        "<th>均线</th><th>量比</th><th>筹码</th><th>ATR</th><th>60日回撤</th><th>展望</th><th>持仓</th>"
+        "</tr></thead><tbody>"
+        f"{_history_rows_html(records[:200])}"
+        "</tbody></table></div>"
+        f"<p class='meta'>共 {len(records)} 条（最多显示 200 条）</p>"
     )
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>分析历史</title>
-{_BASE_CSS}</head><body>
-<h1>分析历史归档 <a class='chip' href='/overview'>总览</a></h1>
-<details class='legend'>
-<summary>指标说明</summary>
-<dl>
-<dt>趋势</dt><dd>技术面趋势判断（多头 / 震荡 / 空头），由均线排列与动量综合得出。</dd>
-<dt>评分</dt><dd>综合情绪评分（0-100），越高越偏多，40 以下偏谨慎。</dd>
-<dt>建议</dt><dd>当日操作建议（买入 / 持有 / 观望 / 减仓等），来自决策护栏后的结论。</dd>
-<dt>均线</dt><dd>均线排列状态（多头排列 / 空头排列 / 纠缠），反映短中期持仓成本关系。</dd>
-<dt>量比</dt><dd>当日成交量 ÷ 过去 5 日平均成交量；大于 1 为放量，小于 1 为缩量。</dd>
-<dt>筹码</dt><dd>筹码集中度健康度（集中 / 发散 / 不可用），由筹码分布数据计算；未启用数据源时显示不可用。</dd>
-<dt>ATR</dt><dd>平均真实波幅（Average True Range）占价格百分比：近 14 日真实波幅均值 ÷ 现价，衡量波动幅度与风险，数值越大波动越剧烈，常作止损距离参考。</dd>
-<dt>60日回撤</dt><dd>现价相对近 60 日最高价的跌幅百分比，衡量阶段回撤深度。</dd>
-<dt>展望</dt><dd>未来 20 个交易日的三情景概率（偏多 / 震荡 / 偏空），由量化因子确定性推导，附支撑阻力与触发、失效条件；不等于确定性预测。</dd>
-<dt>持仓</dt><dd>该股在持仓台账中的持仓数量 / 成本 / 浮盈，仅持仓股票显示。</dd>
-</dl>
-<p class='meta'>显示 “-” 表示该指标本次不可用，不会用 0 或估算值代替。</p>
-</details>
-{body}
-</body></html>"""
 
 
 # ---------------------------------------------------------------- dispatch
@@ -931,22 +926,23 @@ def history_api(
     }
 
 
-@app.get("/history", response_class=HTMLResponse)
+@app.get("/history")
 def history_page(
     request: Request,
     run: str = Query(default=""),
     code: str = Query(default=""),
-) -> HTMLResponse:
-    """Read-only, mobile-friendly history archive page (view token required)."""
+) -> RedirectResponse:
+    """Redirect the legacy standalone history page into the merged overview page."""
     _verify_history_view(request)
     if not kv_configured():
         raise HTTPException(status_code=503, detail="KV is not configured")
 
-    runs = load_history_runs(20)
-    selected = next((item for item in runs if item.get("_run_id") == run), None)
-    if selected is None and runs:
-        selected = runs[0]
-    response = HTMLResponse(_render_history_page(runs, selected, code))
+    target = "/overview?tab=history"
+    if run:
+        target += f"&run={quote(run)}"
+    if code:
+        target += f"&code={quote(code)}"
+    response = RedirectResponse(target, status_code=307)
     token = request.query_params.get("token", "")
     if token:
         response.set_cookie(
@@ -1202,8 +1198,23 @@ def _render_overview_page(
     runs: List[Dict[str, Any]],
     rotation: Optional[List[Dict[str, Any]]] = None,
     rotation_as_of: str = "",
+    tab: str = "",
+    selected: Optional[Dict[str, Any]] = None,
+    code_filter: str = "",
 ) -> str:
     rotation = rotation or []
+    if tab == "history":
+        return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分析历史</title>
+<style>
+{_BASE_CSS}
+</style></head><body>
+<h1>分析历史 <a class='chip' href='/overview'>总览</a></h1>
+{_HISTORY_LEGEND}
+{_history_block(runs, selected, code_filter)}
+</body></html>"""
     items = list((holdings or {}).get("holdings") or [])
     factors_by_code = {str(item.get("code") or ""): item for item in factors}
     if items:
@@ -1271,7 +1282,7 @@ def _render_overview_page(
 <style>
 {_BASE_CSS}
 </style></head><body>
-<h1>总览 <a class='chip' href='/history'>分析历史</a></h1>
+<h1>总览 <a class='chip' href='/overview?tab=history'>分析历史</a></h1>
 {_OVERVIEW_LEGEND}
 <div class='cards'>
 <div class='card'><div class='k'>持仓</div><div class='v'>{len(items)} 只</div><div class='k'>快照 {html.escape(as_of)}</div></div>
@@ -1292,23 +1303,37 @@ def _render_overview_page(
 
 
 @app.get("/overview", response_class=HTMLResponse)
-def overview_page(request: Request) -> HTMLResponse:
-    """Read-only overview: holdings, latest quant factors and archive trend."""
+def overview_page(
+    request: Request,
+    tab: str = Query(default=""),
+    run: str = Query(default=""),
+    code: str = Query(default=""),
+) -> HTMLResponse:
+    """Read-only merged page: overview cards by default, archive table on ?tab=history."""
     _verify_history_view(request)
     if not kv_configured():
         raise HTTPException(status_code=503, detail="KV is not configured")
-    trade_date, factors = load_latest_quant_snapshot()
-    rotation_date, rotation = load_rotation_snapshot()
-    response = HTMLResponse(
-        _render_overview_page(
-            load_holdings(),
-            trade_date,
-            factors,
-            load_history_runs(20),
-            rotation,
-            rotation_date,
+    runs = load_history_runs(20)
+    selected = next((item for item in runs if item.get("_run_id") == run), None)
+    if selected is None and runs:
+        selected = runs[0]
+    if tab == "history":
+        response = HTMLResponse(
+            _render_overview_page(None, "", [], runs, None, "", tab, selected, code)
         )
-    )
+    else:
+        trade_date, factors = load_latest_quant_snapshot()
+        rotation_date, rotation = load_rotation_snapshot()
+        response = HTMLResponse(
+            _render_overview_page(
+                load_holdings(),
+                trade_date,
+                factors,
+                runs,
+                rotation,
+                rotation_date,
+            )
+        )
     token = request.query_params.get("token", "")
     if token:
         response.set_cookie(
