@@ -48,6 +48,7 @@
 | 持仓图片入库 | 手机把东方财富持仓截图发给 Telegram bot 即写入云端；或本地 `scripts/import_portfolio_screenshot.py` 导入 |
 | 只读总览页 | 浏览器用 token 打开 `/overview`：持仓、最新量化因子、板块轮动与历史趋势一页看完；每块都带可展开的「指标说明」，解释各列口径 |
 | 历史归档只读页 | Actions 跑完把当日结果 POST 到 Vercel（Upstash），浏览器用 token 打开 `/overview?tab=history` 翻看趋势、评分、均线、量比、筹码、ATR、60 日回撤 |
+| 实时行情页 | 浏览器用 token 打开 `/live`：持仓 + 量化快照逐只显示现价、涨跌额、涨跌幅、成交量、成交额与行情时间，30 秒自动刷新；行情源不可达时显式报错、不补数 |
 | 板块轮动快照 | `python main.py --sector-rotation` 采集当日板块涨跌与资金流并入库；数据源按东财 → 新浪 → 同花顺回退，缺失指标显示「-」，不补 0 或估算 |
 | 确定性回补 | LLM 漏写业绩预期时，用已披露的业绩预告 / 快报补齐并标注 `earnings_outlook_source=fundamental_pipeline`，避免整段消失 |
 | Web / 桌面工作台 | 手动分析、任务进度、历史报告、完整 Markdown、回测、持仓、配置管理、浅色 / 深色主题（React + Electron） |
@@ -202,6 +203,7 @@ Actions 每次运行都是全新 workspace，SQLite 跑完即丢；归档方案�
 - Vercel 写入 Upstash：`history:index`（有序集）+ `history:run:<id>`（JSON，180 天 TTL），索引保留最近 200 次
 - 浏览器首次打开 `https://<域名>/overview?token=<HISTORY_VIEW_TOKEN>` 会种 HttpOnly Cookie，之后直接访问 `/overview` 即可：上排是持仓、量化因子、板块轮动、历史趋势四张卡，下方各表右上角的「指标说明」可展开查看每一列的算法口径
 - 页面按「宁缺勿造」展示：数据源缺失的列显示 `-`，不会用 0 或估算值填充
+- 实时行情页 `/live` 与总览共用同一令牌：持仓与最新量化快照里的每只标的显示现价、涨跌额、涨跌幅、今开/最高/最低、成交量（万手）、成交额（亿元）与行情时间，每 30 秒自动刷新；`GET /api/live/quotes?codes=600519,560860` 返回同源 JSON 供脚本取用
 - 页面按批次切换、按代码 / 名称筛选，列包含 **趋势、评分、建议、均线、量比、筹码、ATR、60 日回撤、持仓**，表头上方有折叠的「指标说明」
 
 | 列 | 含义 |

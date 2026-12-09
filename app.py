@@ -20,6 +20,7 @@ limit and keeps its own run history and artifacts.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import html
 import json
@@ -611,6 +612,10 @@ td.pos{max-width:260px;overflow:hidden;text-overflow:ellipsis}
 .card .v{font-size:20px;font-weight:600;margin:2px 0}
 h2{font-size:15px;margin:18px 0 8px}
 .spark{background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:8px;margin-bottom:10px}
+.up{color:#d1242f}
+.down{color:#1a7f37}
+.flat{color:#57606a}
+.error{background:#fff1f0;border:1px solid #ffcec7;border-radius:8px;padding:8px 12px;color:#b42318;font-size:12px}
 code{background:#eef1f4;border-radius:4px;padding:1px 4px;font-size:12px}
 """
 
@@ -1211,7 +1216,7 @@ def _render_overview_page(
 <style>
 {_BASE_CSS}
 </style></head><body>
-<h1>分析历史 <a class='chip' href='/overview'>总览</a></h1>
+<h1>分析历史 <a class='chip' href='/overview'>总览</a> <a class='chip' href='/live'>实时行情</a></h1>
 {_HISTORY_LEGEND}
 {_history_block(runs, selected, code_filter)}
 </body></html>"""
@@ -1282,7 +1287,7 @@ def _render_overview_page(
 <style>
 {_BASE_CSS}
 </style></head><body>
-<h1>总览 <a class='chip' href='/overview?tab=history'>分析历史</a></h1>
+<h1>总览 <a class='chip' href='/overview?tab=history'>分析历史</a> <a class='chip' href='/live'>实时行情</a></h1>
 {_OVERVIEW_LEGEND}
 <div class='cards'>
 <div class='card'><div class='k'>持仓</div><div class='v'>{len(items)} 只</div><div class='k'>快照 {html.escape(as_of)}</div></div>
@@ -1334,6 +1339,304 @@ def overview_page(
                 rotation_date,
             )
         )
+    token = request.query_params.get("token", "")
+    if token:
+        response.set_cookie(
+            _HISTORY_VIEW_COOKIE,
+            token,
+            max_age=30 * 24 * 3600,
+            httponly=True,
+            secure=True,
+            samesite="lax",
+        )
+    return response
+
+
+# ---------------------------------------------------------------- live quotes
+# Serverless has no persistent disk, so quotes are fetched per request and kept
+# for a few seconds in KV: long enough to collapse concurrent page/API hits,
+# short enough that a reload still shows a fresh print.
+_LIVE_QUOTE_API = "https://qt.gtimg.cn/q="
+_LIVE_QUOTE_TIMEOUT_SECONDS = 6.0
+_LIVE_CACHE_PREFIX = "live:quotes:"
+_LIVE_CACHE_TTL_SECONDS = 15
+_LIVE_MAX_CODES = 60
+
+
+def _quote_symbol(code: str) -> str:
+    """Map a plain 6-digit code to the Tencent symbol (``sh``/``sz``/``bj``)."""
+    raw = str(code or "").strip().lower()
+    if not raw:
+        return ""
+    if raw[:2] in {"sh", "sz", "bj"} and raw[2:].isdigit() and len(raw) == 8:
+        return raw
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if len(digits) != 6:
+        return ""
+    head = digits[0]
+    if head in {"5", "6", "9"}:
+        return f"sh{digits}"
+    if head in {"0", "1", "2", "3"}:
+        return f"sz{digits}"
+    if head in {"4", "8"}:
+        return f"bj{digits}"
+    return ""
+
+
+def _live_codes_from_store() -> List[str]:
+    """Codes the live page should show: holdings first, then quant factors."""
+    codes: List[str] = []
+    holdings = load_holdings() or {}
+    for item in holdings.get("holdings") or []:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("symbol") or item.get("code") or "").strip()
+        if code:
+            codes.append(code)
+    _, factors = load_latest_quant_snapshot()
+    for item in factors:
+        code = str(item.get("code") or "").strip()
+        if code:
+            codes.append(code)
+    seen: set = set()
+    unique: List[str] = []
+    for code in codes:
+        if code in seen:
+            continue
+        seen.add(code)
+        unique.append(code)
+    return unique[:_LIVE_MAX_CODES]
+
+
+def _parse_tencent_quotes(text: str) -> Dict[str, Dict[str, Any]]:
+    """Parse Tencent's ``v_sh600519="1~name~code~price~..."`` response."""
+    rows: Dict[str, Dict[str, Any]] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("v_") or "=" not in line:
+            continue
+        key, _, payload = line.partition("=")
+        symbol = key[2:].strip()
+        parts = payload.strip().rstrip(";").strip('"').split("~")
+        if len(parts) < 38:
+            continue
+
+        def number(index: int) -> Optional[float]:
+            try:
+                return float(parts[index])
+            except (IndexError, TypeError, ValueError):
+                return None
+
+        rows[symbol] = {
+            "symbol": symbol,
+            "code": parts[2].strip(),
+            "name": parts[1].strip(),
+            "price": number(3),
+            "prev_close": number(4),
+            "open": number(5),
+            "high": number(33),
+            "low": number(34),
+            "change": number(31),
+            "pct": number(32),
+            "volume_hand": number(36),
+            "amount_wan": number(37),
+            "quote_time": parts[30].strip(),
+        }
+    return rows
+
+
+def _fetch_tencent_quotes(symbols: List[str]) -> Dict[str, Dict[str, Any]]:
+    url = _LIVE_QUOTE_API + ",".join(symbols)
+    try:
+        response = httpx.get(
+            url,
+            timeout=_LIVE_QUOTE_TIMEOUT_SECONDS,
+            headers={"User-Agent": "Mozilla/5.0", "Referer": "https://finance.qq.com/"},
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"quote request failed: {type(exc).__name__}") from None
+    return _parse_tencent_quotes(response.content.decode("gbk", "replace"))
+
+
+def _live_cache_key(symbols: List[str]) -> str:
+    digest = hashlib.sha1(",".join(symbols).encode("utf-8")).hexdigest()[:16]
+    return f"{_LIVE_CACHE_PREFIX}{digest}"
+
+
+def load_live_quotes(codes: List[str]) -> Tuple[List[Dict[str, Any]], str]:
+    """Fetch live quotes for ``codes``; returns (rows, error)."""
+    symbols: List[str] = []
+    for code in codes:
+        symbol = _quote_symbol(code)
+        if symbol and symbol not in symbols:
+            symbols.append(symbol)
+    if not symbols:
+        return [], ""
+
+    cache_key = _live_cache_key(symbols)
+    if kv_configured():
+        try:
+            raw = _kv_get(cache_key)
+            if raw:
+                cached = json.loads(raw)
+                if isinstance(cached, list):
+                    return [item for item in cached if isinstance(item, dict)], ""
+        except (RuntimeError, ValueError, TypeError):
+            logger.warning("Live quote cache read failed; fetching from source")
+
+    try:
+        fetched = _fetch_tencent_quotes(symbols)
+    except RuntimeError as exc:
+        return [], str(exc)
+
+    rows = [fetched[symbol] for symbol in symbols if symbol in fetched]
+    if not rows:
+        return [], "行情源未返回数据"
+    if kv_configured():
+        try:
+            _kv_set_ex(cache_key, json.dumps(rows, ensure_ascii=False), _LIVE_CACHE_TTL_SECONDS)
+        except RuntimeError:
+            logger.warning("Live quote cache write failed")
+    return rows, ""
+
+
+def _live_quote_number(value: Any, digits: int = 2, suffix: str = "") -> str:
+    if value is None or isinstance(value, bool):
+        return "-"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "-"
+    return f"{number:.{digits}f}{suffix}"
+
+
+def _live_quote_time(value: Any) -> str:
+    raw = str(value or "").strip()
+    if len(raw) == 14 and raw.isdigit():
+        try:
+            return datetime.strptime(raw, "%Y%m%d%H%M%S").strftime("%m-%d %H:%M:%S")
+        except ValueError:
+            return html.escape(raw)
+    return html.escape(raw) if raw else "-"
+
+
+def _live_rows_html(rows: List[Dict[str, Any]], codes: List[str]) -> str:
+    by_symbol = {str(item.get("symbol") or ""): item for item in rows}
+    body: List[str] = []
+    for code in codes:
+        symbol = _quote_symbol(code)
+        item = by_symbol.get(symbol) or {}
+        pct = item.get("pct")
+        css = "up" if isinstance(pct, (int, float)) and pct > 0 else (
+            "down" if isinstance(pct, (int, float)) and pct < 0 else "flat"
+        )
+        volume = item.get("volume_hand")
+        amount = item.get("amount_wan")
+        volume_text = "-" if volume is None else f"{volume / 10000.0:.2f}"
+        amount_text = "-" if amount is None else f"{amount / 10000.0:.2f}"
+        body.append(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('code') or code))}</td>"
+            f"<td>{html.escape(str(item.get('name') or '-'))}</td>"
+            f"<td>{_live_quote_number(item.get('price'))}</td>"
+            f"<td class='{css}'>{_live_quote_number(item.get('change'))}</td>"
+            f"<td class='{css}'>{_live_quote_number(pct, suffix='%')}</td>"
+            f"<td>{_live_quote_number(item.get('open'))}</td>"
+            f"<td>{_live_quote_number(item.get('high'))}</td>"
+            f"<td>{_live_quote_number(item.get('low'))}</td>"
+            f"<td>{volume_text}</td>"
+            f"<td>{amount_text}</td>"
+            f"<td>{_live_quote_time(item.get('quote_time'))}</td>"
+            "</tr>"
+        )
+    return "".join(body)
+
+
+_LIVE_LEGEND = """<details class='legend'>
+<summary>指标说明</summary>
+<dl>
+<dt>现价</dt><dd>最近一笔成交价，来源腾讯行情；A 股盘中约每 3 秒更新一次。</dd>
+<dt>涨跌额 / 涨跌幅</dt><dd>相对上一交易日收盘价的绝对与百分比变化；红涨绿跌，平盘显示灰色。</dd>
+<dt>今开 / 最高 / 最低</dt><dd>当日开盘价与盘中最高、最低成交价。</dd>
+<dt>成交量</dt><dd>当日累计成交量（万手），1 手 = 100 股。</dd>
+<dt>成交额</dt><dd>当日累计成交金额（亿元）。</dd>
+<dt>时间</dt><dd>该行行情数据的快照时间（北京时间）。</dd>
+</dl>
+<p class='meta'>数据只作为查看用途，页面每 30 秒自动刷新；显示 “-” 表示该行本次未取到数据。</p>
+</details>"""
+
+
+def _render_live_page(codes: List[str], rows: List[Dict[str, Any]], error: str) -> str:
+    status = ""
+    if error:
+        status = f"<p class='error'>行情源暂时不可达：{html.escape(error)}</p>"
+    elif not codes:
+        status = (
+            "<p class='empty'>还没有可展示的标的：先通过 Telegram 保存持仓，"
+            "或等量化快照写入后再打开本页。</p>"
+        )
+    table = ""
+    if codes:
+        table = (
+            "<div class='wrap'><table><thead><tr>"
+            "<th>代码</th><th>名称</th><th>现价</th><th>涨跌额</th><th>涨跌幅</th>"
+            "<th>今开</th><th>最高</th><th>最低</th><th>成交量(万手)</th>"
+            "<th>成交额(亿)</th><th>时间</th>"
+            "</tr></thead><tbody>"
+            f"{_live_rows_html(rows, codes)}</tbody></table></div>"
+        )
+    as_of = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="30">
+<title>实时行情</title>
+<style>
+{_BASE_CSS}
+</style></head><body>
+<h1>实时行情 <a class='chip' href='/overview'>总览</a> <a class='chip' href='/overview?tab=history'>分析历史</a></h1>
+{_LIVE_LEGEND}
+{status}
+{table}
+<p class='meta'>页面时间 {html.escape(as_of)}（北京时间），每 30 秒自动刷新；行情来源腾讯财经。</p>
+</body></html>"""
+
+
+@app.get("/api/live/quotes")
+def live_quotes_api(
+    request: Request,
+    codes: str = Query(default=""),
+) -> Dict[str, Any]:
+    """Return live quotes for ``codes`` (default: holdings + quant factors)."""
+    _verify_history_view(request)
+    code_list = [item.strip() for item in codes.split(",") if item.strip()]
+    if not code_list:
+        code_list = _live_codes_from_store()
+    rows, error = load_live_quotes(code_list)
+    if error and not rows:
+        raise HTTPException(status_code=502, detail=error)
+    return {
+        "as_of": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "count": len(rows),
+        "codes": code_list,
+        "rows": rows,
+        "error": error,
+    }
+
+
+@app.get("/live", response_class=HTMLResponse)
+def live_page(
+    request: Request,
+    codes: str = Query(default=""),
+) -> HTMLResponse:
+    """Server-rendered live quote table for holdings and quant watchlist codes."""
+    _verify_history_view(request)
+    code_list = [item.strip() for item in codes.split(",") if item.strip()]
+    if not code_list:
+        code_list = _live_codes_from_store()
+    rows, error = load_live_quotes(code_list)
+    response = HTMLResponse(_render_live_page(code_list, rows, error))
     token = request.query_params.get("token", "")
     if token:
         response.set_cookie(

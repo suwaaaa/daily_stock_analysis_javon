@@ -2084,6 +2084,7 @@ GitHub Actions 每次运行都是全新 workspace，`data/stock_analysis.db` 跑
 - Vercel 侧写入 Upstash：`history:index`（有序集）+ `history:run:<run_id>`（JSON，180 天 TTL），索引只保留最近 200 次运行。
 - 浏览器访问一次 `https://<域名>/history?token=<HISTORY_VIEW_TOKEN>` 会种下 HttpOnly Cookie；之后直接访问 `/history`。页面支持按运行批次切换、按代码/名称筛选，列包含趋势、评分、建议、均线、量比、筹码、ATR、60 日回撤、展望与持仓行；页面顶部「指标说明」给出每列口径。
 - `/overview` 是同一令牌保护的单页总览（服务端渲染，无前端构建依赖）：上半部分为持仓快照（代码/名称/数量/成本 + 当日量化分），中部为最新量化快照的因子表，下半部分为最近 20 次归档的平均情绪评分折线；任一数据源缺失时该区块显示明确的空状态或 “-”，不用 0 或估算值填充。
+- `/live` 是同一令牌保护的实时行情页：按 KV 里的持仓 + 最新量化快照的代码逐只显示现价、涨跌额、涨跌幅、今开/最高/最低、成交量（万手）、成交额（亿元）与行情时间，页面每 30 秒自动刷新（`meta refresh`）。行情来自腾讯行情（`qt.gtimg.cn`），按代码集合在 KV 缓存 15 秒以合并并发请求；行情源不可达时页面显式报错、对应行显示 “-”，不补数。`GET /api/live/quotes?codes=600519,560860&token=<HISTORY_VIEW_TOKEN>` 返回同样的 JSON，供脚本或看板直接取用。
 - 归档失败（网络/额度）不影响分析主流程（`continue-on-error`）。
 
 配置：
