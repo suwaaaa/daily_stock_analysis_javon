@@ -1823,14 +1823,69 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 ```
 
 5. **Use it**: send the holdings screenshot to the bot as a photo (not a file). Vercel parses it, stores it in Upstash and replies with the holding count. Send `/holdings` to inspect the stored snapshot.
+   Text commands are booked in the cloud as well: `买入 600519 100股 1500`, `卖出 601991 200股 4.41`, `入金 5000`, `出金 2000`, `持仓` (query). Parsing and writes happen inside Vercel — no local machine, proxy or database, so a powered-off PC does not matter.
 6. **Dispatch with holdings**: on each cron tick Vercel loads the snapshot and passes it as the `holdings_json` workflow-dispatch input; the workflow adds `--with-portfolio` when it is non-empty, so each analysis carries quantity and cost. The schedule is weekdays only (Mon-Fri, UTC 01:45 / 06:30 = 09:45 / 14:30 Beijing) with nothing on weekends, and Vercel Cron automatically sends `Authorization: Bearer <CRON_SECRET>`, so a 200 for those ticks is expected — do not delete the two crons while hunting a 401.
 
 Limits and caveats:
 
 - Without KV configured the endpoint returns 503 and the cron still dispatches a plain analysis; the main path is unaffected.
-- Only Telegram photo messages are handled (max 5MB); an in-flight KV marker deduplicates retried updates.
+- Handles Telegram photo messages (max 5MB) and text commands; an in-flight KV marker deduplicates retried updates, and text trades use `HSETNX` on `portfolio:tg:trades` / `portfolio:tg:cash` keyed by `tg-<chat>-<message_id>` so a redelivery cannot double-book.
 - Holdings are sensitive: the data passes through Telegram, Vercel and Upstash. Use the local `scripts/import_portfolio_screenshot.py` path when that is unacceptable.
 - Holdings travel only through the dispatch input; nothing is written into repository files or task payloads.
+
+### Cloud text ledger (default)
+
+Telegram text commands (buy / sell / deposit / withdraw / query) are parsed by the Vercel webhook and written to Upstash KV, with no tablet or PC involved:
+
+- Trades: `portfolio:tg:trades` (HASH, field `tg-<chat>-<message_id>`), idempotent via `HSETNX`;
+- Cash: `portfolio:tg:cash` (HASH), cash = deposits − withdrawals;
+- Positions still come from the holdings screenshot: the snapshot is authoritative as of its `as_of`, and text trades dated after it are stacked on top; without a screenshot positions are derived from text trades alone;
+- `/overview` renders a “文字台账” section with cash, recent trades, cash history and provenance; missing values show “-”.
+
+Accepted syntax: `买入 600519 100股 1500`, `买入600519 100@1500`, `600515 加仓 300 2.37` (`手` = 100 shares), `卖出 601991 200股 4.41`, `入金 5000`, `出金 2000`, `持仓`.
+
+### Local resident bot (optional, full ledger database)
+
+Only run this when you need the real SQLite ledger (full trade history, FIFO cost, P&L analysis). It is mutually exclusive with the cloud webhook: the script calls `deleteWebhook` on start, so Vercel stops receiving updates:
+
+```bash
+export TELEGRAM_BOT_TOKEN=123456:ABC...
+export TELEGRAM_INGEST_CHAT_IDS=123456789   # comma separated allowlist; empty = no restriction
+export PORTFOLIO_ACCOUNT_ID=1               # optional, defaults to the first account
+python scripts/telegram_portfolio_bot.py
+```
+
+> If the PC powers off or the tablet sleeps, use the cloud ledger instead; the local script is only for full-ledger-database scenarios.
+
+Accepted messages:
+
+- Buy: `买入 600519 100股 1500`, `买入600519 100@1500`, `600515 加仓 300 2.37` (`手` expands to 100 shares)
+- Sell: `卖出 601991 200股 4.41`
+- Cash: `入金 5000`, `出金 2000`
+- Query: `持仓` / `/holdings`
+- Screenshot: send the broker holdings page; the same vision model parses it and replaces the `portfolio-screenshot:` rows
+
+Boundaries:
+
+- One consumer per bot. The script calls `deleteWebhook` on start, so Vercel stops receiving updates; to go back, `setWebhook` again and stop the script — never both.
+- Text writes are idempotent via `trade_uid=tg-<chat>-<message_id>`; a redelivered update replies "already recorded" instead of double-writing.
+- Oversell / unknown account errors are reported and nothing is written.
+
+### Backup backend: run the same service on a PC
+
+When the tablet is unavailable, a PC can take over with the same code and ledger:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python main.py --serve            # FastAPI + Web UI on http://127.0.0.1:8000
+```
+
+- Web assets are built by `cd apps/dsa-web && npm ci && npm run build` into `static/`; add `DSA_WEB_BUILD_TARGET=chrome79` for old browsers.
+- The ledger lives in `DATABASE_PATH` (default `data/stock_analysis.db`); move that file to switch machines.
+- To only receive Telegram ledger writes, run `python scripts/telegram_portfolio_bot.py` alone.
+- Docker users can keep `docker compose up -d`; ports and volumes are in `docker-compose.yml`.
 
 ### History archive (cloud → Vercel read-only page)
 

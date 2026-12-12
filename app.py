@@ -26,7 +26,7 @@ import html
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
@@ -42,6 +42,9 @@ _DEFAULT_WORKFLOW_FILE = "00-daily-analysis.yml"
 _DEFAULT_REF = "main"
 
 _HOLDINGS_KV_KEY = "portfolio:holdings:latest"
+_TG_TRADES_KEY = "portfolio:tg:trades"
+_TG_CASH_KEY = "portfolio:tg:cash"
+_TG_DEFAULT_ACCOUNT_ID = 1
 _HISTORY_INDEX_KEY = "history:index"
 _HISTORY_RUN_PREFIX = "history:run:"
 _HISTORY_RUN_TTL_SECONDS = 180 * 24 * 3600
@@ -176,6 +179,206 @@ def load_holdings() -> Optional[Dict[str, Any]]:
         logger.warning("Stored holdings payload is not valid JSON; ignoring")
         return None
     return payload if isinstance(payload, dict) else None
+
+
+# ------------------------------------------------- KV ledger (text commands)
+def _kv_hgetall(key: str) -> Dict[str, str]:
+    raw = _kv_command(["HGETALL", key])
+    if not isinstance(raw, list):
+        return {}
+    return {str(raw[i]): str(raw[i + 1]) for i in range(0, len(raw) - 1, 2)}
+
+
+def _kv_hset_nx(key: str, field: str, value: str) -> bool:
+    return bool(_kv_command(["HSETNX", key, field, value]))
+
+
+def _load_tg_hash(key: str) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for raw in _kv_hgetall(key).values():
+        try:
+            row = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("Stored ledger row is not valid JSON; ignoring")
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def load_tg_trades() -> List[Dict[str, Any]]:
+    """Return text-booked trades, newest first."""
+    rows = _load_tg_hash(_TG_TRADES_KEY)
+    rows.sort(
+        key=lambda row: (str(row.get("trade_date") or ""), str(row.get("id") or "")),
+        reverse=True,
+    )
+    return rows
+
+
+def load_tg_cash_events() -> List[Dict[str, Any]]:
+    rows = _load_tg_hash(_TG_CASH_KEY)
+    rows.sort(
+        key=lambda row: (str(row.get("event_date") or ""), str(row.get("id") or "")),
+        reverse=True,
+    )
+    return rows
+
+
+def load_tg_ledger() -> Dict[str, Any]:
+    """Derive cash/positions from the KV ledger on top of the photo snapshot.
+
+    The photo snapshot is authoritative for positions as of ``as_of``; text
+    trades dated after it are replayed on top, so both input paths compose
+    instead of overwriting each other.
+    """
+    trades = load_tg_trades()
+    cash_events = load_tg_cash_events()
+    snapshot = load_holdings() or {}
+    as_of = str(snapshot.get("as_of") or "")
+
+    positions: Dict[str, Dict[str, Any]] = {}
+    for item in snapshot.get("holdings") or []:
+        symbol = str(item.get("symbol") or "").strip()
+        if not symbol:
+            continue
+        positions[symbol] = {
+            "symbol": symbol,
+            "name": item.get("name") or "",
+            "quantity": float(item.get("quantity") or 0),
+            "avg_cost": float(item.get("avg_cost") or item.get("cost_price") or 0),
+            "price": float(item.get("price") or 0),
+        }
+
+    for row in reversed(trades):
+        symbol = str(row.get("symbol") or "").strip()
+        if not symbol:
+            continue
+        trade_day = str(row.get("trade_date") or "")
+        if as_of and trade_day and trade_day <= as_of:
+            continue
+        position = positions.setdefault(
+            symbol,
+            {"symbol": symbol, "name": "", "quantity": 0.0, "avg_cost": 0.0, "price": 0.0},
+        )
+        quantity = float(row.get("quantity") or 0)
+        price = float(row.get("price") or 0)
+        if str(row.get("side")) == "buy":
+            total_cost = position["avg_cost"] * position["quantity"] + price * quantity
+            position["quantity"] += quantity
+            position["avg_cost"] = total_cost / position["quantity"] if position["quantity"] else 0.0
+        else:
+            position["quantity"] = max(0.0, position["quantity"] - quantity)
+
+    live_positions = [row for row in positions.values() if row["quantity"] > 0]
+    cash_total: Optional[float] = None
+    if cash_events:
+        cash_total = 0.0
+        for row in cash_events:
+            amount = float(row.get("amount") or 0)
+            cash_total += amount if row.get("direction") == "in" else -amount
+    return {
+        "trades": trades,
+        "cash_events": cash_events,
+        "cash_total": cash_total,
+        "positions": live_positions,
+        "snapshot_as_of": as_of,
+    }
+
+
+class _KvLedger:
+    """Duck-typed portfolio service backed by Upstash KV (serverless has no DB)."""
+
+    def list_accounts(self, include_inactive: bool = False) -> List[Dict[str, Any]]:
+        return [{"id": _TG_DEFAULT_ACCOUNT_ID, "name": "Telegram 台账"}]
+
+    def get_portfolio_snapshot(
+        self,
+        account_id: Optional[int] = None,
+        as_of: Optional[date] = None,
+        read_only: bool = True,
+    ) -> Dict[str, Any]:
+        ledger = load_tg_ledger()
+        positions = ledger["positions"]
+        market_value = sum(
+            row["quantity"] * (row["price"] or row["avg_cost"]) for row in positions
+        )
+        cash_total = ledger["cash_total"]
+        return {
+            "total_equity": None if cash_total is None else cash_total + market_value,
+            "total_market_value": market_value,
+            "total_cash": cash_total,
+            "accounts": [
+                {
+                    "id": account_id or _TG_DEFAULT_ACCOUNT_ID,
+                    "cash": cash_total,
+                    "positions": [
+                        {
+                            "symbol": row["symbol"],
+                            "quantity": row["quantity"],
+                            "avg_cost": row["avg_cost"],
+                        }
+                        for row in positions
+                    ],
+                }
+            ],
+        }
+
+    def record_trade(
+        self,
+        *,
+        account_id: int,
+        symbol: str,
+        trade_date: date,
+        side: str,
+        quantity: float,
+        price: float,
+        trade_uid: Optional[str] = None,
+        note: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from src.services.portfolio_service import PortfolioConflictError
+
+        uid = trade_uid or f"tg-{side}-{symbol}-{trade_date}-{quantity}-{price}"
+        row = {
+            "id": uid,
+            "account_id": account_id,
+            "symbol": symbol,
+            "trade_date": trade_date.isoformat(),
+            "side": side,
+            "quantity": float(quantity),
+            "price": float(price),
+            "note": note or "",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if not _kv_hset_nx(_TG_TRADES_KEY, uid, json.dumps(row, ensure_ascii=False)):
+            raise PortfolioConflictError(f"duplicate trade_uid: {uid}")
+        return {"id": uid}
+
+    def record_cash_ledger(
+        self,
+        *,
+        account_id: int,
+        event_date: date,
+        direction: str,
+        amount: float,
+        note: Optional[str] = None,
+        event_uid: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from src.services.portfolio_service import PortfolioConflictError
+
+        uid = event_uid or f"tg-cash-{direction}-{event_date}-{amount}"
+        row = {
+            "id": uid,
+            "account_id": account_id,
+            "event_date": event_date.isoformat(),
+            "direction": direction,
+            "amount": float(amount),
+            "note": note or "",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if not _kv_hset_nx(_TG_CASH_KEY, uid, json.dumps(row, ensure_ascii=False)):
+            raise PortfolioConflictError(f"duplicate event_uid: {uid}")
+        return {"id": uid}
 
 
 # ---------------------------------------------------------------- ingest
@@ -349,6 +552,51 @@ def _handle_photo(message: Dict[str, Any]) -> None:
         _send_message(chat_id, f"识别失败：{_friendly_ingest_error(exc)}")
     finally:
         _kv_delete(inflight_key)
+
+
+# ---------------------------------------------------- text command ingest
+def _handle_text_command(message: Dict[str, Any]) -> None:
+    """Book a text trade/cash command straight into the KV ledger.
+
+    Runs entirely on Vercel: no local database, no proxy, no home machine.
+    Idempotency comes from ``HSETNX`` on ``tg-<chat>-<message_id>``, so a
+    Telegram retry (or the same message arriving twice) never double-books.
+    """
+    from src.services.portfolio_service import PortfolioConflictError
+    from src.services.portfolio_text_import import (
+        HELP_TEXT,
+        apply_text_command,
+        parse_text_command,
+    )
+
+    chat_id = (message.get("chat") or {}).get("id")
+    if not _allowed_chat(chat_id):
+        logger.warning("Rejected Telegram text from unauthorized chat")
+        _send_message(chat_id, "未授权：该会话不在 TELEGRAM_INGEST_CHAT_IDS 白名单内。")
+        return
+
+    text = (message.get("text") or "").strip()
+    command = parse_text_command(text)
+    if command is None:
+        _send_message(chat_id, "没看懂这条消息。\n\n" + HELP_TEXT)
+        return
+
+    uid = f"tg-{chat_id}-{message.get('message_id')}"
+    try:
+        result = apply_text_command(
+            _KvLedger(),
+            command,
+            account_id=_TG_DEFAULT_ACCOUNT_ID,
+            trade_uid=uid,
+            event_uid=uid,
+        )
+    except PortfolioConflictError:
+        _send_message(chat_id, "这条消息已经入账过，未重复写入。")
+        return
+    except ValueError as exc:
+        _send_message(chat_id, f"入账失败：{exc}\n\n{HELP_TEXT}")
+        return
+    _send_message(chat_id, result.get("reply") or "已入账。")
 
 
 # ------------------------------------------------------- history archive
@@ -833,8 +1081,12 @@ async def telegram_webhook(request: Request) -> Dict[str, Any]:
             if _allowed_chat(chat_id):
                 _send_message(
                     chat_id,
-                    "把东方财富持仓截图直接发给我，我会识别并保存；发送 /holdings 查看当前快照。",
+                    "把东方财富持仓截图直接发给我，我会识别并保存；"
+                    "也可以发文字入账，例如「买入 600519 100股 1500」「入金 5000」。"
+                    "发送 /holdings 查看当前快照。",
                 )
+        elif text:
+            _handle_text_command(message)
     except Exception as exc:
         logger.error("Telegram webhook processing failed: %s", type(exc).__name__)
         try:
@@ -1189,11 +1441,80 @@ _OVERVIEW_LEGEND = """<details class='legend'>
 <dt>1日 / 5日 / 10日</dt><dd>板块在该区间的涨跌幅。5 日、10 日在数据源不提供时，用已入库的连续日快照复利计算；不足对应交易日数或中间缺日时显示 “-”，不跨缺口估算。</dd>
 <dt>5日主力净流入</dt><dd>近 5 日板块主力资金净流入（亿元），仅东方财富数据源提供；按“宁缺勿造”原则，缺失时显示 “-” 而不是 0。</dd>
 <dt>排名变化</dt><dd>与上一份快照相比的排名升降，正数代表排名上升（资金在流入该板块），需要至少两份快照才有值。</dd>
+<dt>文字台账</dt><dd>Telegram 文字指令（买入/卖出/入金/出金）直接写入云端 KV 的流水：交易按固定业务键幂等，现金按“入金-出金”累计；持仓截图仍是仓位与成本的基准，晚于快照日期的文字交易会叠加在其上。</dd>
 <dt>相位</dt><dd>轮动阶段：加速（排名跃升且 5 日为正）、退潮（排名下滑且 5 日为负）、蓄势（动量转正但尚未形成趋势）、分歧（其余情形）。</dd>
 <dt>平均评分</dt><dd>当日各条分析记录的个股情绪 / 技术评分均值（0-100），越高越偏多，用来观察整体市场情绪的变化趋势。</dd>
 </dl>
 <p class='meta'>显示 “-” 表示该指标本次不可用，不会用 0 或估算值代替。</p>
 </details>"""
+
+
+def _tg_ledger_block(ledger: Dict[str, Any]) -> str:
+    """Render the text-booked ledger (no photo snapshot required)."""
+    trades = ledger.get("trades") or []
+    cash_events = ledger.get("cash_events") or []
+    cash_total = ledger.get("cash_total")
+    positions = ledger.get("positions") or []
+    cash_text = "-" if cash_total is None else f"{cash_total:,.2f}"
+    source = (
+        f"持仓基准来自 {html.escape(str(ledger.get('snapshot_as_of') or '无快照'))}"
+        if ledger.get("snapshot_as_of")
+        else "没有持仓截图，以下仓位仅由文字交易推导"
+    )
+    if positions:
+        position_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(row.get('symbol') or '-'))}</td>"
+            f"<td>{html.escape(str(row.get('name') or '-'))}</td>"
+            f"<td>{_fmt(row.get('quantity'))}</td>"
+            f"<td>{_fmt(row.get('avg_cost'))}</td>"
+            "</tr>"
+            for row in positions
+        )
+        positions_block = (
+            "<div class='wrap'><table><thead><tr>"
+            "<th>代码</th><th>名称</th><th>数量</th><th>成本</th>"
+            "</tr></thead><tbody>"
+            f"{position_rows}</tbody></table></div>"
+        )
+    else:
+        positions_block = "<p class='empty'>还没有文字台账仓位。</p>"
+    if trades:
+        trade_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(row.get('trade_date') or '-'))}</td>"
+            f"<td>{html.escape(str(row.get('symbol') or '-'))}</td>"
+            f"<td>{'买入' if row.get('side') == 'buy' else '卖出'}</td>"
+            f"<td>{_fmt(row.get('quantity'))}</td>"
+            f"<td>{_fmt(row.get('price'))}</td>"
+            "</tr>"
+            for row in trades[:20]
+        )
+        trades_block = (
+            "<div class='wrap'><table><thead><tr>"
+            "<th>日期</th><th>代码</th><th>方向</th><th>数量</th><th>价格</th>"
+            "</tr></thead><tbody>"
+            f"{trade_rows}</tbody></table></div>"
+        )
+    else:
+        trades_block = "<p class='empty'>还没有文字交易记录。</p>"
+    cash_lines = "".join(
+        f"<li>{html.escape(str(row.get('event_date') or '-'))} "
+        f"{'入金' if row.get('direction') == 'in' else '出金'} "
+        f"{_fmt(row.get('amount'))}</li>"
+        for row in cash_events[:10]
+    )
+    cash_block = f"<ul>{cash_lines}</ul>" if cash_lines else "<p class='empty'>还没有资金流水。</p>"
+    return (
+        f"<div class='wrap'><table><thead><tr>"
+        f"<th>文字交易</th><th>资金流水</th><th>推算现金</th><th>来源</th>"
+        f"</tr></thead><tbody><tr>"
+        f"<td>{len(trades)} 笔</td><td>{len(cash_events)} 笔</td>"
+        f"<td>{cash_text}</td><td>{source}</td>"
+        f"</tr></tbody></table></div>"
+        f"{positions_block}<h3>最近交易</h3>{trades_block}"
+        f"<h3>资金流水</h3>{cash_block}"
+    )
 
 
 def _render_overview_page(
@@ -1232,8 +1553,14 @@ def _render_overview_page(
         )
     else:
         holdings_block = (
-            "<p class='empty'>还没有持仓快照。通过 Telegram 发送持仓截图即可保存。</p>"
+            "<p class='empty'>还没有持仓快照。通过 Telegram 发送持仓截图，"
+            "或直接发文字如「买入 600519 100股 1500」即可入账。</p>"
         )
+    try:
+        ledger_block = _tg_ledger_block(load_tg_ledger())
+    except Exception as exc:  # KV hiccup must not take the whole page down
+        logger.warning("Failed to render text ledger: %s", type(exc).__name__)
+        ledger_block = "<p class='empty'>文字台账暂时不可用。</p>"
     if factors:
         quant_block = (
             "<div class='wrap'><table><thead><tr>"
@@ -1297,6 +1624,8 @@ def _render_overview_page(
 </div>
 <h2>持仓</h2>
 {holdings_block}
+<h2>文字台账</h2>
+{ledger_block}
 <h2>量化因子</h2>
 {quant_block}
 <h2>板块轮动</h2>

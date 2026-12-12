@@ -241,6 +241,9 @@ export default defineConfig({
     // 打包输出到项目根目录的 static 文件夹
     outDir: path.resolve(__dirname, '../../static'),
     emptyOutDir: true,
+    // Default target follows Vite; old Android WebView (<80) lacks ?. / ?? support.
+    // Build a compatible bundle with DSA_WEB_BUILD_TARGET=chrome79.
+    target: process.env.DSA_WEB_BUILD_TARGET || undefined,
     rollupOptions: {
       output: {
         manualChunks: getVendorChunkName,

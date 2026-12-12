@@ -2067,14 +2067,69 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 ```
 
 5. **使用**：手机把东方财富持仓截图直接发给 bot（图片消息，不要用文件），Vercel 识别后写入 Upstash 并回复「已更新 N 条持仓」。发送 `/holdings` 可查看当前快照。
+   也可以直接发文字入账：`买入 600519 100股 1500`、`卖出 601991 200股 4.41`、`入金 5000`、`出金 2000`、`持仓`（查询）。文字指令在 Vercel 内完成解析与写库，不需要任何本地机器、代理或数据库，电脑关机也不影响。
 6. **带持仓派发**：每天 cron 触发时，Vercel 读取这份持仓，作为 `holdings_json` 随 `workflow_dispatch` 传给工作流；工作流检测到非空就加 `--with-portfolio`，分析时逐股带上数量与成本。定时任务为工作日周一至五（UTC 01:45 / 06:30，北京时间 09:45 / 14:30），周末不跑；Vercel Cron 调起时会自动携带 `Authorization: Bearer <CRON_SECRET>`，因此这两条 cron 在日志中出现 200 属正常，无需手动加头，也不要因为看到鉴权相关请求就删除它们。
 
 边界与注意：
 
 - 未配置 KV 时该入口返回 503，cron 仍按普通分析派发，不影响主链路。
-- 只处理 Telegram 图片消息（`photo`），最大 5MB；同一 `update` 用 KV 做在途去重，避免 Telegram 重试导致重复识别。
+- 处理 Telegram 图片消息（`photo`，最大 5MB）与文字指令；同一 `update` 用 KV 做在途去重，文字交易另以 `HSETNX` 写 `portfolio:tg:trades` / `portfolio:tg:cash`，业务键为 `tg-<chat>-<message_id>`，Telegram 重投不会重复入账。
 - 持仓属于敏感数据，会经过 Telegram、Vercel 与 Upstash；介意时用本地入口 `scripts/import_portfolio_screenshot.py`。
 - 持仓只通过 dispatch input 传递，不写入仓库文件，也不会出现在任务列表或日志里。
+
+### 云端文字台账（默认）
+
+Telegram 文字指令（买入/卖出/入金/出金/持仓）在 Vercel 的 webhook 里直接解析并写入 Upstash KV，不依赖平板或电脑：
+
+- 交易：`portfolio:tg:trades`（HASH，字段为 `tg-<chat>-<message_id>`），`HSETNX` 幂等；
+- 资金：`portfolio:tg:cash`（HASH），按「入金 − 出金」累计现金；
+- 仓位基准仍是持仓截图：截图是 `as_of` 时点的权威仓位，晚于该日期的文字交易叠加在其上；没有截图时仓位完全由文字交易推导；
+- `/overview` 的「文字台账」区块展示现金、最近交易、资金流水与来源说明，缺失显示 “-”。
+
+解析规则：`买入 600519 100股 1500`、`买入600519 100@1500`、`600515 加仓 300 2.37`（`手` 按 100 股折算）、`卖出 601991 200股 4.41`、`入金 5000`、`出金 2000`、`持仓`。
+
+### 本地常驻机器人（可选，写完整台账数据库）
+
+需要写真正的 SQLite 台账（完整交易流水、FIFO 成本、盈亏分析）时，才在平板或电脑常驻这个机器人；它与云端 webhook 互斥，脚本启动会 `deleteWebhook`，之后云端不再收消息：
+
+```bash
+export TELEGRAM_BOT_TOKEN=123456:ABC...
+export TELEGRAM_INGEST_CHAT_IDS=123456789   # 逗号分隔白名单；留空表示不限制
+export PORTFOLIO_ACCOUNT_ID=1               # 可选，缺省取第一个账户
+python scripts/telegram_portfolio_bot.py
+```
+
+> 电脑会关机、平板会休眠时不要用这条路径；云端文字台账才是常驻方案，本地脚本只用于需要完整台账数据库的场景。
+
+支持的写法：
+
+- 买入：`买入 600519 100股 1500`、`买入600519 100@1500`、`600515 加仓 300 2.37`（`手` 自动按 100 股折算）
+- 卖出：`卖出 601991 200股 4.41`
+- 资金：`入金 5000`、`出金 2000`
+- 查询：`持仓` / `/holdings`
+- 截图：直接发券商持仓页，走同一个 Vision 模型识别后按 `portfolio-screenshot:` 前缀覆盖导入
+
+边界：
+
+- 同一个 Bot 同时只能有一个消费入口。脚本启动时会 `deleteWebhook`，此后 Vercel 不再收到消息；要恢复云端入口就重新 `setWebhook`，并停掉本脚本，二者只能留一个。
+- 文字入账用 `trade_uid=tg-<chat>-<message_id>` 幂等，Telegram 重投不会重复入账；重复消息回复「已经入账过」。
+- 超卖、账户不存在等错误会明确回复原因，不写库。
+
+### 备选后端：在电脑上跑同一份服务
+
+平板/常驻机不可用时，电脑可以接管，代码与台账完全一致：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python main.py --serve            # FastAPI + Web UI，默认 http://127.0.0.1:8000
+```
+
+- Web 前端产物由 `cd apps/dsa-web && npm ci && npm run build` 生成到仓库 `static/`，服务启动时自动挂载；老浏览器可加 `DSA_WEB_BUILD_TARGET=chrome79` 构建兼容包。
+- 台账在 `DATABASE_PATH`（默认 `data/stock_analysis.db`），换机时带上这个文件即可。
+- 只想收 Telegram 入账、不跑分析：只跑 `python scripts/telegram_portfolio_bot.py`。
+- 已有 `docker compose up -d` 的用户可直接用容器方式，端口与数据卷见 `docker-compose.yml`。
 
 ### 分析历史归档（云端 → Vercel 只读页）
 

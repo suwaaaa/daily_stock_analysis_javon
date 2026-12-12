@@ -18,7 +18,7 @@
 </div>
 
 > [!NOTE]
-> 本仓库是 [ZhuLinsen/daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis)（MIT）的部署分支，在上游基础上增加了 **Vercel 定时派发、Telegram 持仓截图入库、只读总览页与分析历史归档页、板块轮动快照、业绩预期确定性回补、筹码分布开关** 等能力。上游 README 的赞助与联系方式未在此保留，项目归属与许可声明保留在文末。
+> 本仓库是 [ZhuLinsen/daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis)（MIT）的部署分支，在上游基础上增加了 **Vercel 定时派发、Telegram 持仓截图与文字入账、只读总览页与分析历史归档页、板块轮动快照、业绩预期确定性回补、筹码分布开关** 等能力。上游 README 的赞助与联系方式未在此保留，项目归属与许可声明保留在文末。
 
 ## 🏗️ 架构总览
 
@@ -45,7 +45,7 @@
 | AI 决策报告 | 核心结论、评分、趋势、买卖点位、风险警报、催化因素、操作检查清单、业绩预期 |
 | 多市场数据聚合 | A股、港股、美股、日股、韩股、台股、ETF；行情、K 线、技术指标、新闻、公告、基本面；市场边界见 [市场支持](docs/market-support.md) |
 | 持仓联动分析 | 每日分析自动带上持仓数量 / 成本 / 浮盈，持仓股票即使不在自选也会被纳入；持仓从 Upstash KV 或本地台账读取 |
-| 持仓图片入库 | 手机把东方财富持仓截图发给 Telegram bot 即写入云端；或本地 `scripts/import_portfolio_screenshot.py` 导入 |
+| 持仓入库 | 手机把东方财富持仓截图或文字（`买入 600519 100股 1500`）发给 Telegram bot 即写入云端，电脑关机也不影响；或本地 `scripts/import_portfolio_screenshot.py` 导入 |
 | 只读总览页 | 浏览器用 token 打开 `/overview`：持仓、最新量化因子、板块轮动与历史趋势一页看完；每块都带可展开的「指标说明」，解释各列口径 |
 | 历史归档只读页 | Actions 跑完把当日结果 POST 到 Vercel（Upstash），浏览器用 token 打开 `/overview?tab=history` 翻看趋势、评分、均线、量比、筹码、ATR、60 日回撤 |
 | 实时行情页 | 浏览器用 token 打开 `/live`：持仓 + 量化快照逐只显示现价、涨跌额、涨跌幅、成交量、成交额与行情时间，30 秒自动刷新；行情源不可达时显式报错、不补数 |
@@ -109,7 +109,7 @@ AI 模型（至少一个）：
 
 ### 方式二：Vercel 云端（定时派发 + 持仓截图 + 历史归档，可选）
 
-Vercel 不跑分析，只负责**按时触发 Actions、接收持仓截图、展示历史**。仓库根目录已带 `app.py`、`vercel.json`、`requirements.txt`，本地执行 `npx vercel --prod` 即可部署（约 1~2 分钟）。
+Vercel 不跑分析，只负责**按时触发 Actions、接收持仓截图与文字台账、展示历史**。仓库根目录已带 `app.py`、`vercel.json`、`requirements.txt`，本地执行 `npx vercel --prod` 即可部署（约 1~2 分钟）。
 
 **1. 环境变量**（Vercel 项目 → Settings → Environment Variables）：
 
@@ -219,7 +219,7 @@ Actions 每次运行都是全新 workspace，SQLite 跑完即丢；归档方案�
 
 ## 📸 持仓图片导入
 
-**手机端（推荐）**：先按 [Telegram webhook 说明](docs/full-guide.md#手机截图入口telegram--vercel--github-actions可选) 配置**你自己的** Telegram bot 并指向 `/api/telegram/webhook`；之后把东方财富持仓截图（图片消息，≤5MB）发给该 bot，Vercel 用 Vision 识别后写入 Upstash 并回复「已更新 N 条持仓」；发送 `/holdings` 查看当前快照。下一次 cron 派发时这份持仓会作为 `holdings_json` 传给 Actions，分析自动带上数量与成本。
+**手机端（推荐）**：先按 [Telegram webhook 说明](docs/full-guide.md#手机截图入口telegram--vercel--github-actions可选) 配置**你自己的** Telegram bot 并指向 `/api/telegram/webhook`；之后把东方财富持仓截图（图片消息，≤5MB）发给该 bot，Vercel 用 Vision 识别后写入 Upstash 并回复「已更新 N 条持仓」；也可以直接发文字如 `买入 600519 100股 1500`、`入金 5000`，由 Vercel 解析后写入云端台账（`portfolio:tg:*`），无需本地机器常驻；发送 `/holdings` 查看当前快照。下一次 cron 派发时这份持仓会作为 `holdings_json` 传给 Actions，分析自动带上数量与成本。
 
 **本地**：
 
