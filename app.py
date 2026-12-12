@@ -1034,6 +1034,21 @@ code{background:#eef1f4;border-radius:4px;padding:1px 4px;font-size:12px}
 """
 
 
+def _analytics_tags() -> str:
+    """Vercel Web Analytics + Speed Insights snippets.
+
+    Vercel proxies both scripts only after the feature is switched on for the
+    project; off Vercel (local backend, tablet) they would just 404, so they are
+    emitted only when the platform sets ``VERCEL``.
+    """
+    if not os.getenv("VERCEL"):
+        return ""
+    return (
+        '<script defer src="/_vercel/insights/script.js"></script>'
+        '<script defer src="/_vercel/speed-insights/script.js"></script>'
+    )
+
+
 _HISTORY_LEGEND = """<details class='legend'>
 <summary>指标说明</summary>
 <dl>
@@ -1725,6 +1740,7 @@ def _render_overview_page(
         return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{_analytics_tags()}
 <title>分析历史</title>
 <style>
 {_BASE_CSS}
@@ -1802,6 +1818,7 @@ def _render_overview_page(
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{_analytics_tags()}
 <title>总览</title>
 <style>
 {_BASE_CSS}
@@ -2111,6 +2128,7 @@ def _render_live_page(codes: List[str], rows: List[Dict[str, Any]], error: str) 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{_analytics_tags()}
 <meta http-equiv="refresh" content="30">
 <title>实时行情</title>
 <style>

@@ -2135,6 +2135,7 @@ python main.py --serve            # FastAPI + Web UI，默认 http://127.0.0.1:8
 - Web 前端产物由 `cd apps/dsa-web && npm ci && npm run build` 生成到仓库 `static/`，服务启动时自动挂载；老浏览器可加 `DSA_WEB_BUILD_TARGET=chrome79` 构建兼容包。
 - 台账在 `DATABASE_PATH`（默认 `data/stock_analysis.db`），换机时带上这个文件即可。
 - 只想收 Telegram 入账、不跑分析：只跑 `python scripts/telegram_portfolio_bot.py`。
+- 访问量统计：本机后端会把 HTML 页面打开次数按天累计到 `DATABASE_PATH` 里的 `web_page_views` 表（只统计页面，不计 `/api/*` 与静态资源），打开 `http://<地址>:8000/stats` 看今日/近 7 天/累计与最常访问页面；`WEB_ANALYTICS_ENABLED=false` 可关闭，`GET /api/v1/web-analytics/summary?days=30` 取同样的 JSON。日期按 `WEB_ANALYTICS_TIMEZONE`（未设则回退 `NOTIFICATION_TIMEZONE`，再退服务器本地时区）切分，平板/容器多为 UTC，建议显式设成 `Asia/Shanghai` 才能对上你的一天。Vercel 部署的那套用 Vercel Analytics（脚本只在 Vercel 注入），两套互不影响。
 - 已有 `docker compose up -d` 的用户可直接用容器方式，端口与数据卷见 `docker-compose.yml`。
 
 ### 分析历史归档（云端 → Vercel 只读页）
@@ -2146,6 +2147,7 @@ GitHub Actions 每次运行都是全新 workspace，`data/stock_analysis.db` 跑
 - 浏览器访问一次 `https://<域名>/history?token=<HISTORY_VIEW_TOKEN>` 会种下 HttpOnly Cookie；之后直接访问 `/history`。页面支持按运行批次切换、按代码/名称筛选，列包含趋势、评分、建议、均线、量比、筹码、ATR、60 日回撤、展望与持仓行；页面顶部「指标说明」给出每列口径。
 - `/overview` 是同一令牌保护的单页总览（服务端渲染，无前端构建依赖）：上半部分为持仓快照（代码/名称/数量/成本 + 当日量化分），中部为最新量化快照的因子表，下半部分为最近 20 次归档的平均情绪评分折线；任一数据源缺失时该区块显示明确的空状态或 “-”，不用 0 或估算值填充。
 - `/live` 是同一令牌保护的实时行情页：按 KV 里的持仓 + 最新量化快照的代码逐只显示现价、涨跌额、涨跌幅、今开/最高/最低、成交量（万手）、成交额（亿元）与行情时间，页面每 30 秒自动刷新（`meta refresh`）。行情来自腾讯行情（`qt.gtimg.cn`），按代码集合在 KV 缓存 15 秒以合并并发请求；行情源不可达时页面显式报错、对应行显示 “-”，不补数。`GET /api/live/quotes?codes=600519,560860&token=<HISTORY_VIEW_TOKEN>` 返回同样的 JSON，供脚本或看板直接取用。
+- 页面已内置 Vercel Web Analytics 与 Speed Insights 的脚本（`/_vercel/insights/script.js`、`/_vercel/speed-insights/script.js`），仅在 Vercel 平台注入（检测 `VERCEL` 环境变量），本地/平板后端不会请求这两个地址；要真正开始采集，到 Vercel Dashboard → 项目 → **Analytics** 打开 Web Analytics 与 Speed Insights 开关，之后访问量、来源、Top Pages 与真实用户性能（LCP/INP/CLS）就在同一面板查看。脚本按请求注入，开关打开后无需重新部署即可生效；页面用 `?token=` 种 Cookie，脚本只上报路径不上报查询串，但仍建议启用后避免把带 token 的链接分享到外部。
 - 归档失败（网络/额度）不影响分析主流程（`continue-on-error`）。
 
 配置：

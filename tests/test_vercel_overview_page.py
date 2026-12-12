@@ -245,6 +245,24 @@ class OverviewPageTest(unittest.TestCase):
         self.assertIn("趋势走弱", body)
         self.assertIn("title='trending_bearish'", body)
 
+    def test_emits_vercel_analytics_only_on_the_platform(self) -> None:
+        with (
+            patch.object(vercel_app, "kv_configured", return_value=True),
+            patch.object(vercel_app, "load_holdings", return_value=None),
+            patch.object(vercel_app, "load_latest_quant_snapshot", return_value=("", [])),
+            patch.object(vercel_app, "load_history_runs", return_value=[]),
+            patch.object(vercel_app, "load_rotation_snapshot", return_value=("", [])),
+        ):
+            with patch.dict(os.environ, {"VERCEL": "1"}, clear=False):
+                hosted = self.client.get(f"/overview?token={VIEW_TOKEN}").text
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("VERCEL", None)
+                local = self.client.get(f"/overview?token={VIEW_TOKEN}").text
+
+        self.assertIn('src="/_vercel/insights/script.js"', hosted)
+        self.assertIn('src="/_vercel/speed-insights/script.js"', hosted)
+        self.assertNotIn("_vercel/insights", local)
+
     def test_load_latest_quant_snapshot_reads_newest_day(self) -> None:
         snapshot = json.dumps({"trade_date": "2026-12-05", "factors": FACTORS})
         with (

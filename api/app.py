@@ -171,6 +171,11 @@ from api.v1.schemas.common import HealthResponse
 from src.auth import is_auth_enabled
 from src.data.stock_index_loader import find_existing_stock_index_path
 from src.services.system_config_service import SystemConfigService
+from src.services.web_page_views import (
+    analytics_enabled,
+    record_page_view,
+    summarize_page_views,
+)
 from src.services.runtime_scheduler import (
     CLI_SCHEDULER_OWNER_ENV,
     RUNTIME_SCHEDULER_ARGS_ENV,
@@ -190,6 +195,93 @@ _STOCK_INDEX_FILENAME = "stocks.index.json"
 _STOCK_INDEX_HEADERS = {
     "Cache-Control": "no-cache",
 }
+
+def _note_page_view(path: str) -> None:
+    """Count one HTML page open; never let a counter failure break the page."""
+    if not analytics_enabled():
+        return
+    try:
+        record_page_view(path)
+    except Exception:
+        logger.debug("page view not recorded", exc_info=True)
+
+
+_STATS_PAGE_HTML = """<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>访问统计 - DSA</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#0a0e17;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:20px;line-height:1.5}
+  h1{font-size:1.15rem;margin-bottom:4px}
+  .sub{color:#64748b;font-size:.8rem;margin-bottom:18px}
+  a{color:#38bdf8;text-decoration:none}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px}
+  .card{background:#111827;border:1px solid #1e293b;border-radius:10px;padding:12px}
+  .card b{display:block;font-size:1.35rem;margin-top:4px}
+  .card span{color:#64748b;font-size:.75rem}
+  section{background:#111827;border:1px solid #1e293b;border-radius:10px;padding:14px;margin-bottom:14px}
+  section h2{font-size:.85rem;color:#94a3b8;font-weight:600;margin-bottom:10px}
+  .bar{display:flex;align-items:center;gap:8px;font-size:.75rem;color:#94a3b8;margin:3px 0}
+  .bar i{display:block;height:8px;background:linear-gradient(90deg,#0ea5e9,#22d3ee);border-radius:4px;min-width:2px}
+  .bar em{font-style:normal;color:#64748b;min-width:58px}
+  table{width:100%;border-collapse:collapse;font-size:.8rem}
+  th,td{text-align:left;padding:5px 6px;border-bottom:1px solid #1e293b}
+  th{color:#64748b;font-weight:600}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .err{color:#f87171;font-size:.85rem}
+  .hint{color:#64748b;font-size:.75rem;margin-top:10px}
+</style></head><body>
+<h1>访问统计</h1>
+<div class="sub">来自本机 SQLite（<code>web_page_views</code>），只统计 HTML 页面请求 · <a href="/">返回首页</a></div>
+<div class="cards">
+  <div class="card"><span>今日</span><b id="today">-</b></div>
+  <div class="card"><span id="windowLabel">近 7 天</span><b id="window">-</b></div>
+  <div class="card"><span>累计</span><b id="total">-</b></div>
+</div>
+<section><h2>按天</h2><div id="days" class="hint">加载中…</div></section>
+<section><h2>最常访问的页面</h2><table><thead><tr><th>页面</th><th class="num">次数</th></tr></thead><tbody id="pages"></tbody></table></section>
+<div class="hint" id="hint"></div>
+<script>
+(function () {
+  var days = 7;
+  function bar(row, max) {
+    var width = max > 0 ? Math.max(2, Math.round(row.hits / max * 100)) : 0;
+    return '<div class="bar"><em>' + row.day.slice(5) + '</em>'
+      + '<i style="width:' + width + '%"></i><span>' + row.hits + '</span></div>';
+  }
+  function text(id, value) { document.getElementById(id).textContent = value; }
+  function load() {
+    fetch('/api/v1/web-analytics/summary?days=' + days, { credentials: 'same-origin' })
+      .then(function (resp) {
+        if (!resp.ok) { throw new Error('HTTP ' + resp.status); }
+        return resp.json();
+      })
+      .then(function (data) {
+        text('today', data.today);
+        text('window', data.window_hits);
+        text('total', data.total_hits);
+        text('windowLabel', '近 ' + data.window_days + ' 天');
+        var max = 0;
+        data.days.forEach(function (row) { if (row.hits > max) { max = row.hits; } });
+        document.getElementById('days').innerHTML = data.days.map(function (row) { return bar(row, max); }).join('');
+        document.getElementById('pages').innerHTML = data.pages.length
+          ? data.pages.map(function (row) {
+              return '<tr><td><a href="' + row.path + '">' + row.path + '</a></td>'
+                + '<td class="num">' + row.hits + '</td></tr>';
+            }).join('')
+          : '<tr><td colspan="2" class="hint">暂无记录</td></tr>';
+        text('hint', '数据文件：' + data.database + ' · 每 60 秒自动刷新');
+        window.setTimeout(load, 60000);
+      })
+      .catch(function (err) {
+        document.getElementById('days').innerHTML = '<span class="err">读取失败：' + err.message
+          + '（若开启了管理员认证，先登录再打开本页）</span>';
+      });
+  }
+  load();
+})();
+</script></body></html>"""
 
 
 def _bundled_stock_index_path() -> Path:
@@ -407,8 +499,9 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         _check_frontend_assets_consistency(static_dir)
 
         @app.get("/", include_in_schema=False)
-        async def root():
+        async def root(request: Request):
             """根路由 - 返回前端页面"""
+            await run_in_threadpool(_note_page_view, request.url.path)
             return _frontend_index_response(static_dir)
     else:
         _FRONTEND_NOT_BUILT_HTML = """<!DOCTYPE html>
@@ -463,6 +556,26 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             status="ok",
             timestamp=datetime.now().isoformat()
         )
+
+    @app.get("/api/v1/web-analytics/summary", include_in_schema=False)
+    async def web_analytics_summary(days: int = 7):
+        """Page-view totals for the self-hosted backend (see /stats)."""
+        try:
+            return await run_in_threadpool(summarize_page_views, days)
+        except Exception as exc:
+            logger.warning("Web analytics summary failed: %s", exc)
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": "analytics_unavailable",
+                    "message": "page view store is not readable",
+                },
+            )
+
+    @app.get("/stats", include_in_schema=False)
+    async def stats_page() -> HTMLResponse:
+        """Small self-contained page that reads the summary endpoint."""
+        return HTMLResponse(content=_STATS_PAGE_HTML)
 
     def _stock_index_candidate_paths() -> tuple[Path, ...]:
         local_candidates = (
@@ -561,12 +674,14 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             file_path = _resolve_asset_path(static_dir, full_path) if full_path else None
             if file_path is not None and file_path.is_file():
                 if file_path == (static_dir / "index.html").resolve():
+                    await run_in_threadpool(_note_page_view, request.url.path)
                     return _frontend_index_response(static_dir)
                 # Issue #520: Explicitly resolve MIME type to avoid
                 # browsers rejecting JS modules served as text/plain.
                 content_type = _frontend_asset_media_type(str(file_path))
                 return FileResponse(file_path, media_type=content_type)
 
+            await run_in_threadpool(_note_page_view, request.url.path)
             return _frontend_index_response(static_dir)
     
     return app
