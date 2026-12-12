@@ -77,6 +77,8 @@ local/
 run.sh
 
 verify_*.py
+# one-off acceptance screenshots stay local
+verify-*.png
 
 # ignore local AI workspace artifacts, but keep the Claude compatibility skill entry versioned
 .claude/*
