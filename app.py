@@ -409,6 +409,64 @@ def _extract_holdings(image_bytes: bytes, mime_type: str) -> List[Dict[str, Any]
     return extract_positions_from_image(image_bytes, mime_type)
 
 
+def _extract_trades(image_bytes: bytes, mime_type: str) -> List[Dict[str, Any]]:
+    """Parse a trade-record screenshot (indirection keeps the cold path import small)."""
+    from src.services.portfolio_position_import import extract_trades_from_image
+
+    return extract_trades_from_image(image_bytes, mime_type)
+
+
+def _book_screenshot_trades(
+    rows: List[Dict[str, Any]], chat_id: Any, message_id: Any
+) -> str:
+    """Book parsed trade rows into KV with a per-message idempotent uid."""
+    from src.services.portfolio_service import PortfolioConflictError
+    from src.services.portfolio_text_import import LedgerCommand, apply_text_command
+
+    ledger = _KvLedger()
+    booked: List[Dict[str, Any]] = []
+    duplicates = 0
+
+    for index, row in enumerate(rows):
+        note = "Telegram 成交截图入账"
+        if row.get("fee"):
+            note = f"{note} 手续费{row['fee']:g}"
+        command = LedgerCommand(
+            kind="trade",
+            side=row["side"],
+            symbol=row["symbol"],
+            quantity=row["quantity"],
+            price=row["price"],
+        )
+        try:
+            apply_text_command(
+                ledger,
+                command,
+                account_id=_TG_DEFAULT_ACCOUNT_ID,
+                trade_date=row.get("trade_date"),
+                trade_uid=f"tg-img-{chat_id}-{message_id}-{index}",
+                note=note,
+            )
+        except PortfolioConflictError:
+            duplicates += 1
+            continue
+        booked.append(row)
+
+    if not booked:
+        return "这些成交之前已经入账过，没有新增记录。"
+
+    lines = [f"已按成交记录入账 {len(booked)} 笔"]
+    for row in booked:
+        label = "买入" if row["side"] == "buy" else "卖出"
+        when = row["trade_date"].isoformat() if row.get("trade_date") else "-"
+        lines.append(
+            f"{label} {row['symbol']} {row['quantity']:g}股 @ {row['price']:g}（{when}）"
+        )
+    if duplicates:
+        lines.append(f"另有 {duplicates} 笔重复，已跳过")
+    return "\n".join(lines)
+
+
 def _build_payload(rows: List[Dict[str, Any]], source: str = "telegram") -> Dict[str, Any]:
     from src.services.portfolio_position_import import build_holdings_payload
 
@@ -630,9 +688,25 @@ def _handle_photo(message: Dict[str, Any]) -> None:
             _send_message(chat_id, "无法识别图片格式，请发送 PNG/JPEG/WEBP 截图。")
             return
 
-        rows = _extract_holdings(image_bytes, mime_type)
+        try:
+            rows = _extract_holdings(image_bytes, mime_type)
+        except Exception as exc:  # a trade list is not a position list: fall through
+            logger.info(
+                "Holdings parse skipped (%s); trying trade records",
+                type(exc).__name__,
+            )
+            rows = []
         if not rows:
-            _send_message(chat_id, "没有识别到持仓。请确认截图是持仓列表页，包含数量与成本价。")
+            trades = _extract_trades(image_bytes, mime_type)
+            if trades:
+                _kv_set_ex(done_key, "1", _UPDATE_KV_TTL_SECONDS)
+                _send_message(chat_id, _book_screenshot_trades(trades, chat_id, update_id))
+                return
+            _send_message(
+                chat_id,
+                "没有识别到持仓或成交记录。请确认截图是持仓列表页（含数量与成本价）"
+                "或成交记录页（含成交价与数量）。",
+            )
             return
 
         payload = _build_payload(rows)

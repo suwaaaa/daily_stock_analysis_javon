@@ -2067,13 +2067,14 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 ```
 
 5. **使用**：手机把东方财富持仓截图直接发给 bot（图片消息，不要用文件），Vercel 识别后写入 Upstash 并回复「已更新 N 条持仓」。发送 `/holdings` 可查看当前快照。
-   也可以直接发文字入账：`买入 600519 100股 1500`、`卖出 601991 200股 4.41`、`入金 5000`、`出金 2000`、`持仓`（查询）。文字指令在 Vercel 内完成解析与写库，不需要任何本地机器、代理或数据库，电脑关机也不影响。
+   也可以发成交记录截图（「成交记录 / 历史成交 / 交割单」页）：持仓解析为空时自动改按成交入账，逐笔写入台账并回复「已按成交记录入账 N 笔」，业务键为 `tg-img-<chat>-<message_id>-<序号>`，同一张图重发不会重复记账。
+   也可以直接发文字入账：`买入 600519 100股 1500`、`卖出 601991 200股 4.41`、`入金 5000`、`出金 2000`、`持仓`（查询）。文字与成交截图都在 Vercel 内完成解析与写库，不需要任何本地机器、代理或数据库，电脑关机也不影响。
 6. **带持仓派发**：每天 cron 触发时，Vercel 读取这份持仓，作为 `holdings_json` 随 `workflow_dispatch` 传给工作流；工作流检测到非空就加 `--with-portfolio`，分析时逐股带上数量与成本。定时任务为工作日周一至五（UTC 01:45 / 06:30，北京时间 09:45 / 14:30），周末不跑；Vercel Cron 调起时会自动携带 `Authorization: Bearer <CRON_SECRET>`，因此这两条 cron 在日志中出现 200 属正常，无需手动加头，也不要因为看到鉴权相关请求就删除它们。
 
 边界与注意：
 
 - 未配置 KV 时该入口返回 503，cron 仍按普通分析派发，不影响主链路。
-- 处理 Telegram 图片消息（`photo`，最大 5MB）与文字指令；同一 `update` 用 KV 做在途去重，文字交易另以 `HSETNX` 写 `portfolio:tg:trades` / `portfolio:tg:cash`，业务键为 `tg-<chat>-<message_id>`，Telegram 重投不会重复入账。
+- 处理 Telegram 图片消息（`photo`，最大 5MB）与文字指令；图片先按持仓解析，持仓为空时再按成交记录解析（同一张图会调用两次 Vision，成交图因此稍慢）；同一 `update` 用 KV 做在途去重，文字交易另以 `HSETNX` 写 `portfolio:tg:trades` / `portfolio:tg:cash`，业务键为 `tg-<chat>-<message_id>`，成交截图用 `tg-img-<chat>-<message_id>-<序号>`，Telegram 重投或重发同一张图都不会重复入账。
 - 持仓属于敏感数据，会经过 Telegram、Vercel 与 Upstash；介意时用本地入口 `scripts/import_portfolio_screenshot.py`。
 - 持仓只通过 dispatch input 传递，不写入仓库文件，也不会出现在任务列表或日志里。
 

@@ -29,6 +29,10 @@ MAX_VISION_TOKENS = 4096
 # plus the Telegram download inside that budget.
 VISION_TIMEOUT_SECONDS = 22
 VISION_ATTEMPTS = 2
+# A trade screenshot is parsed only after the holdings pass came back empty, so
+# the second call must stay inside whatever budget the first one left over.
+TRADE_TIMEOUT_SECONDS = 14
+TRADE_ATTEMPTS = 1
 
 POSITION_IMPORT_PROMPT = """请分析这张持仓截图（例如东方财富 App 的「持仓」页面），提取其中每一只持仓的股票代码、名称、持仓数量与成本价。
 
@@ -45,6 +49,25 @@ POSITION_IMPORT_PROMPT = """请分析这张持仓截图（例如东方财富 App
 - 若图片不是持仓截图或没有可识别的持仓，返回：[]
 
 示例：[{"code":"600519","name":"贵州茅台","quantity":100,"cost_price":1450.5,"confidence":"high"}]"""
+
+TRADE_IMPORT_PROMPT = """请分析这张成交记录截图（例如东方财富 App 的「成交记录」「历史成交」「交割单」页面），提取其中每一笔成交。
+
+输出格式：仅返回 JSON 数组，不要 markdown、不要解释。
+每个元素为对象：{"trade_date":"2026-12-08","side":"买入","code":"600515","name":"海南机场","quantity":300,"price":2.370,"amount":711,"fee":0.5}
+
+规则：
+- trade_date：必填，成交日期，写成 YYYY-MM-DD。图中只给月日时补当前年份。
+- side：必填，「买入」或「卖出」。图中用「证券买入/证券卖出/买/卖/B/S」时换算成买入或卖出。
+- code：必填。A 股 6 位（如 600519）、场内 ETF 6 位（如 560860）、港股 5 位（如 00700）、美股 1-5 字母（如 AAPL）。
+- name：图中可见时填写（如 海南机场）。
+- quantity：必填，成交数量（股/份）。带千分位逗号时换算为数字：1,200 → 1200。
+- price：必填，成交均价（元/港元/美元）。不要把成交金额当成交价。
+- amount：成交金额，可空；图上可见时填写。
+- fee：手续费合计（佣金+印花税+过户费），可空；图上可见时填写。
+- 跳过汇总行（总成交额、总手续费、合计等），一笔成交一个元素。
+- 若图片不是成交记录，或没有可识别的成交，返回：[]
+
+示例：[{"trade_date":"2026-12-08","side":"卖出","code":"600515","name":"海南机场","quantity":300,"price":2.370,"amount":711,"fee":0.5}]"""
 
 
 class PositionImportError(ValueError):
@@ -165,6 +188,104 @@ def extract_positions_from_image(image_bytes: bytes, mime_type: str) -> List[Dic
     rows = normalize_positions(raw_text)
     logger.info("[PortfolioScreenshot] parsed %d holding(s)", len(rows))
     return rows
+
+
+def _parse_trade_date(value: Any, today: Optional[date] = None) -> Optional[date]:
+    """Parse the many date shapes a broker trade list can show."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    text = text.replace("年", "-").replace("月", "-").replace("日", "")
+    text = text.replace("/", "-").replace(".", "-").replace(" ", "")
+    parts = [part for part in text.split("-") if part]
+    try:
+        numbers = [int(part) for part in parts]
+    except (TypeError, ValueError):
+        return None
+    current = today or date.today()
+    try:
+        if len(numbers) >= 3 and numbers[0] > 31:
+            return date(numbers[0], numbers[1], numbers[2])
+        if len(numbers) == 2:
+            parsed = date(current.year, numbers[0], numbers[1])
+            return parsed if parsed <= current else date(current.year - 1, numbers[0], numbers[1])
+        if len(numbers) == 1 and len(str(numbers[0])) == 8:
+            raw = str(numbers[0])
+            return date(int(raw[:4]), int(raw[4:6]), int(raw[6:8]))
+    except ValueError:
+        return None
+    return None
+
+
+def _normalize_side(value: Any) -> Optional[str]:
+    text = str(value or "").strip().lower()
+    if not text:
+        return None
+    if text in {"买入", "买", "b", "buy", "证券买入", "申购", "买入成交"}:
+        return "buy"
+    if text in {"卖出", "卖", "s", "sell", "证券卖出", "赎回", "卖出成交"}:
+        return "sell"
+    if "买" in text or text.startswith("b"):
+        return "buy"
+    if "卖" in text or text.startswith("s"):
+        return "sell"
+    return None
+
+
+def normalize_trades(raw_text: str, *, today: Optional[date] = None) -> List[Dict[str, Any]]:
+    """Normalize a raw model response into trade rows.
+
+    Rows without a usable code, side, positive quantity and price are dropped.
+    ``trade_date`` falls back to ``None`` so the caller can decide the default.
+    """
+    rows: List[Dict[str, Any]] = []
+
+    for item in _extract_json_array(raw_text):
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or item.get("symbol") or "").strip()
+        symbol = canonical_stock_code(code) if code else None
+        side = _normalize_side(item.get("side") or item.get("direction") or item.get("买卖"))
+        quantity = _to_number(item.get("quantity") or item.get("qty") or item.get("成交数量"))
+        price = _to_number(
+            item.get("price") or item.get("trade_price") or item.get("成交价")
+        )
+        if not symbol or not side or quantity is None or quantity <= 0 or price is None or price <= 0:
+            logger.info("[PortfolioScreenshot] skip trade row: incomplete %s", code or "-")
+            continue
+
+        rows.append(
+            {
+                "symbol": symbol,
+                "name": (str(item.get("name") or "").strip() or None),
+                "side": side,
+                "quantity": round(float(quantity), 6),
+                "price": round(float(price), 6),
+                "trade_date": _parse_trade_date(
+                    item.get("trade_date") or item.get("date") or item.get("成交日期"),
+                    today=today,
+                ),
+                "amount": _to_number(item.get("amount") or item.get("成交金额")),
+                "fee": _to_number(item.get("fee") or item.get("手续费")),
+            }
+        )
+
+    logger.info("[PortfolioScreenshot] parsed %d trade(s)", len(rows))
+    return rows
+
+
+def extract_trades_from_image(image_bytes: bytes, mime_type: str) -> List[Dict[str, Any]]:
+    """Read a trade-record screenshot with the configured vision model."""
+    raw_text = call_vision_model(
+        TRADE_IMPORT_PROMPT,
+        image_bytes,
+        mime_type,
+        max_tokens=MAX_VISION_TOKENS,
+        timeout=TRADE_TIMEOUT_SECONDS,
+        attempts=TRADE_ATTEMPTS,
+    )
+    logger.debug("[PortfolioScreenshot] raw trade LLM response:\n%s", raw_text)
+    return normalize_trades(raw_text)
 
 
 def _existing_screenshot_trade_ids(service: Any, account_id: int) -> List[int]:

@@ -1823,13 +1823,14 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 ```
 
 5. **Use it**: send the holdings screenshot to the bot as a photo (not a file). Vercel parses it, stores it in Upstash and replies with the holding count. Send `/holdings` to inspect the stored snapshot.
+   A trade-record screenshot also works (“成交记录 / 历史成交 / 交割单”): when the holdings parse comes back empty the same image is parsed as trades, each row is booked into the ledger, and the bot replies with the number of booked trades (`已按成交记录入账 N 笔`). Rows are keyed by `tg-img-<chat>-<message_id>-<index>`, so resending the same picture cannot double-book.
    Text commands are booked in the cloud as well: `买入 600519 100股 1500`, `卖出 601991 200股 4.41`, `入金 5000`, `出金 2000`, `持仓` (query). Parsing and writes happen inside Vercel — no local machine, proxy or database, so a powered-off PC does not matter.
 6. **Dispatch with holdings**: on each cron tick Vercel loads the snapshot and passes it as the `holdings_json` workflow-dispatch input; the workflow adds `--with-portfolio` when it is non-empty, so each analysis carries quantity and cost. The schedule is weekdays only (Mon-Fri, UTC 01:45 / 06:30 = 09:45 / 14:30 Beijing) with nothing on weekends, and Vercel Cron automatically sends `Authorization: Bearer <CRON_SECRET>`, so a 200 for those ticks is expected — do not delete the two crons while hunting a 401.
 
 Limits and caveats:
 
 - Without KV configured the endpoint returns 503 and the cron still dispatches a plain analysis; the main path is unaffected.
-- Handles Telegram photo messages (max 5MB) and text commands; an in-flight KV marker deduplicates retried updates, and text trades use `HSETNX` on `portfolio:tg:trades` / `portfolio:tg:cash` keyed by `tg-<chat>-<message_id>` so a redelivery cannot double-book.
+- Handles Telegram photo messages (max 5MB) and text commands; a photo is parsed as holdings first and, when that yields nothing, as trade records (so a trade screenshot costs two vision calls). An in-flight KV marker deduplicates retried updates; text trades use `HSETNX` on `portfolio:tg:trades` / `portfolio:tg:cash` keyed by `tg-<chat>-<message_id>`, trade screenshots use `tg-img-<chat>-<message_id>-<index>`, so neither a redelivery nor a resent picture can double-book.
 - Holdings are sensitive: the data passes through Telegram, Vercel and Upstash. Use the local `scripts/import_portfolio_screenshot.py` path when that is unacceptable.
 - Holdings travel only through the dispatch input; nothing is written into repository files or task payloads.
 

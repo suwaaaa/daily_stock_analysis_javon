@@ -45,7 +45,7 @@
 | AI 决策报告 | 核心结论、评分、趋势、买卖点位、风险警报、催化因素、操作检查清单、业绩预期 |
 | 多市场数据聚合 | A股、港股、美股、日股、韩股、台股、ETF；行情、K 线、技术指标、新闻、公告、基本面；市场边界见 [市场支持](docs/market-support.md) |
 | 持仓联动分析 | 每日分析自动带上持仓数量 / 成本 / 浮盈，持仓股票即使不在自选也会被纳入；持仓从 Upstash KV 或本地台账读取 |
-| 持仓入库 | 手机把东方财富持仓截图或文字（`买入 600519 100股 1500`）发给 Telegram bot 即写入云端，电脑关机也不影响；或本地 `scripts/import_portfolio_screenshot.py` 导入 |
+| 持仓入库 | 手机把东方财富持仓截图、成交记录截图或文字（`买入 600519 100股 1500`）发给 Telegram bot 即写入云端，电脑关机也不影响；或本地 `scripts/import_portfolio_screenshot.py` 导入 |
 | 只读总览页 | 浏览器用 token 打开 `/overview`：持仓、最新量化因子、板块轮动与历史趋势一页看完；每块都带可展开的「指标说明」，解释各列口径 |
 | 历史归档只读页 | Actions 跑完把当日结果 POST 到 Vercel（Upstash），浏览器用 token 打开 `/overview?tab=history` 翻看趋势、评分、均线、量比、筹码、ATR、60 日回撤 |
 | 实时行情页 | 浏览器用 token 打开 `/live`：持仓 + 量化快照逐只显示现价、涨跌额、涨跌幅、成交量、成交额与行情时间，30 秒自动刷新；行情源不可达时显式报错、不补数 |
@@ -219,7 +219,7 @@ Actions 每次运行都是全新 workspace，SQLite 跑完即丢；归档方案�
 
 ## 📸 持仓图片导入
 
-**手机端（推荐）**：先按 [Telegram webhook 说明](docs/full-guide.md#手机截图入口telegram--vercel--github-actions可选) 配置**你自己的** Telegram bot 并指向 `/api/telegram/webhook`；之后把东方财富持仓截图（图片消息，≤5MB）发给该 bot，Vercel 用 Vision 识别后写入 Upstash 并回复「已更新 N 条持仓」；也可以直接发文字如 `买入 600519 100股 1500`、`入金 5000`，由 Vercel 解析后写入云端台账（`portfolio:tg:*`），无需本地机器常驻；发送 `/holdings` 查看当前快照。下一次 cron 派发时这份持仓会作为 `holdings_json` 传给 Actions，分析自动带上数量与成本。
+**手机端（推荐）**：先按 [Telegram webhook 说明](docs/full-guide.md#手机截图入口telegram--vercel--github-actions可选) 配置**你自己的** Telegram bot 并指向 `/api/telegram/webhook`；之后把东方财富持仓截图（图片消息，≤5MB）发给该 bot，Vercel 用 Vision 识别后写入 Upstash 并回复「已更新 N 条持仓」；发成交记录截图（「成交记录 / 历史成交 / 交割单」页）也行，持仓识别为空时会自动按成交逐笔入账；也可以直接发文字如 `买入 600519 100股 1500`、`入金 5000`，由 Vercel 解析后写入云端台账（`portfolio:tg:*`），无需本地机器常驻；发送 `/holdings` 查看当前快照。下一次 cron 派发时这份持仓会作为 `holdings_json` 传给 Actions，分析自动带上数量与成本。
 
 **本地**：
 
