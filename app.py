@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 _GITHUB_API = "https://api.github.com"
 _TELEGRAM_API = "https://api.telegram.org"
+_TELEGRAM_WEBHOOK_PATH = "/api/telegram/webhook"
 _DEFAULT_WORKFLOW_FILE = "00-daily-analysis.yml"
 _DEFAULT_REF = "main"
 
@@ -67,6 +68,13 @@ _INFLIGHT_KV_TTL_SECONDS = 180
 _MAX_IMAGE_BYTES = 5 * 1024 * 1024
 _MAX_DISPATCH_PAYLOAD_CHARS = 60000
 _MAX_REPLY_HOLDINGS = 8
+
+# Telegram keeps one consumer per bot: the moment a local long-polling bot starts
+# it calls deleteWebhook, so the serverless endpoint has to claim the stream back
+# on its next cold start; failures are retried up to _WEBHOOK_MAX_ATTEMPTS.
+_WEBHOOK_STATE: Dict[str, Any] = {"attempted": False, "registered": False, "url": None, "failures": 0}
+_WEBHOOK_MAX_ATTEMPTS = 3
+_WEBHOOK_TIMEOUT_SECONDS = 5.0
 
 
 # ---------------------------------------------------------------- settings
@@ -414,13 +422,13 @@ def _telegram_token() -> str:
     return token
 
 
-def _telegram_call(method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+def _telegram_call(method: str, payload: Dict[str, Any], timeout: float = 20.0) -> Dict[str, Any]:
     token = _telegram_token()
     try:
         response = httpx.post(
             f"{_TELEGRAM_API}/bot{token}/{method}",
             json=payload,
-            timeout=20.0,
+            timeout=timeout,
         )
         response.raise_for_status()
         data = response.json()
@@ -469,6 +477,90 @@ def _allowed_chat(chat_id: Any) -> bool:
     if not allowed:
         return True
     return str(chat_id) in {item.strip() for item in allowed.split(",") if item.strip()}
+
+
+def _webhook_url() -> Optional[str]:
+    """Return the public webhook URL, if this deployment can know its own host.
+
+    ``VERCEL_URL`` is per-deployment and changes on every release, so the stable
+    production domain must win when Vercel exposes it; otherwise a redeploy would
+    leave Telegram posting to a dead host.
+    """
+    explicit = _env("TELEGRAM_WEBHOOK_URL")
+    if explicit:
+        return explicit.strip().rstrip("/")
+    for name in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL"):
+        host = _env(name)
+        if host:
+            return f"https://{host.rstrip('/')}{_TELEGRAM_WEBHOOK_PATH}"
+    return None
+
+
+def _webhook_payload(url: str) -> Dict[str, Any]:
+    """Build the ``setWebhook`` payload without leaking the secret."""
+    payload: Dict[str, Any] = {
+        "url": url,
+        "allowed_updates": ["message"],
+        "drop_pending_updates": False,
+    }
+    secret = _env("TELEGRAM_WEBHOOK_SECRET")
+    if secret:
+        payload["secret_token"] = secret
+    return payload
+
+
+def _webhook_autoregister_enabled() -> bool:
+    value = _env("TELEGRAM_AUTO_WEBHOOK") or "true"
+    return value.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def ensure_telegram_webhook(force: bool = False) -> bool:
+    """Claim the Telegram update stream for this deployment.
+
+    A local polling bot calls ``deleteWebhook`` when it starts, which silently
+    stops serverless ingest until somebody re-registers the URL by hand. Doing it
+    here keeps the single consumer rule automatic. Never raises: a cold start must
+    not fail because Telegram is unreachable.
+    """
+    state = _WEBHOOK_STATE
+    if state["registered"] and not force:
+        return True
+    if not force and state["failures"] >= _WEBHOOK_MAX_ATTEMPTS:
+        return False
+
+    state["attempted"] = True
+    state["registered"] = False
+
+    if not _webhook_autoregister_enabled():
+        return False
+    url = _webhook_url()
+    state["url"] = url
+    if not _env("TELEGRAM_BOT_TOKEN") or not url:
+        return False
+
+    try:
+        # Registration happens on the request path, so keep the wait short.
+        _telegram_call("setWebhook", _webhook_payload(url), timeout=_WEBHOOK_TIMEOUT_SECONDS)
+    except Exception as exc:
+        state["failures"] += 1
+        logger.error("Telegram setWebhook failed: %s", type(exc).__name__)
+        return False
+
+    state["failures"] = 0
+    state["registered"] = True
+    logger.info("Telegram webhook registered")
+    return True
+
+
+def _webhook_status() -> Dict[str, Any]:
+    """Expose registration state without exposing the secret."""
+    return {
+        "attempted": bool(_WEBHOOK_STATE["attempted"]),
+        "registered": bool(_WEBHOOK_STATE["registered"]),
+        "url": _WEBHOOK_STATE["url"] or _webhook_url(),
+        "auto": _webhook_autoregister_enabled(),
+        "failures": int(_WEBHOOK_STATE["failures"]),
+    }
 
 
 def _summarize(payload: Dict[str, Any]) -> str:
@@ -1009,9 +1101,21 @@ def root() -> Dict[str, Any]:
         "workflow": _env("GITHUB_WORKFLOW_FILE") or _DEFAULT_WORKFLOW_FILE,
         "vercel_env": os.getenv("VERCEL_ENV", "local"),
         "kv_configured": kv_configured(),
+        "telegram_webhook": _webhook_status(),
         "holdings_count": len(holdings.get("holdings") or []) if holdings else 0,
         "holdings_as_of": holdings.get("as_of") if holdings else None,
     }
+
+
+@app.middleware("http")
+async def claim_telegram_stream(request: Request, call_next):
+    """Register the webhook once per process before serving the first request."""
+    if not _WEBHOOK_STATE["registered"]:
+        try:
+            ensure_telegram_webhook()
+        except Exception:  # pragma: no cover - ensure() already swallows
+            pass
+    return await call_next(request)
 
 
 @app.get("/health")
@@ -1046,6 +1150,20 @@ def run_quant_cron(
     """
     _verify_cron_auth(request)
     return _dispatch_daily_analysis(force_run, mode="quant")
+
+
+@app.get("/api/telegram/webhook")
+def telegram_webhook_status(request: Request) -> Dict[str, Any]:
+    """Report whether this deployment owns the Telegram update stream.
+
+    Guarded by ``CRON_SECRET`` so the registration URL is not public. ``force=1``
+    re-registers the webhook, which is the recovery path after a local polling bot
+    called ``deleteWebhook``.
+    """
+    _verify_cron_auth(request)
+    if request.query_params.get("force") not in {None, "", "0", "false"}:
+        ensure_telegram_webhook(force=True)
+    return {"status": "ok", "webhook": _webhook_status()}
 
 
 @app.post("/api/telegram/webhook")

@@ -1844,6 +1844,11 @@ Telegram text commands (buy / sell / deposit / withdraw / query) are parsed by t
 
 Accepted syntax: `买入 600519 100股 1500`, `买入600519 100@1500`, `600515 加仓 300 2.37` (`手` = 100 shares), `卖出 601991 200股 4.41`, `入金 5000`, `出金 2000`, `持仓`.
 
+**Webhook self-healing**: one bot has exactly one consumer, and the local long-polling bot calls `deleteWebhook` when it starts, which silently stops cloud ingest. The Vercel process re-registers the webhook on its first request (`TELEGRAM_AUTO_WEBHOOK=true` by default); the URL prefers `TELEGRAM_WEBHOOK_URL`, then Vercel's stable production domain (`VERCEL_PROJECT_PRODUCTION_URL`, falling back to `VERCEL_URL`) — never rely on `VERCEL_URL` alone, it changes on every deploy.
+
+- Self-check: `GET /api/telegram/webhook` (requires `CRON_SECRET`) reports whether the stream is claimed, the effective URL and the switch state;
+- Manual recovery: `GET /api/telegram/webhook?force=1` re-registers immediately — use it after running the local bot.
+
 ### Local resident bot (optional, full ledger database)
 
 Only run this when you need the real SQLite ledger (full trade history, FIFO cost, P&L analysis). It is mutually exclusive with the cloud webhook: the script calls `deleteWebhook` on start, so Vercel stops receiving updates:

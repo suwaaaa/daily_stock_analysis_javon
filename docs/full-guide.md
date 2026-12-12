@@ -2088,6 +2088,11 @@ Telegram 文字指令（买入/卖出/入金/出金/持仓）在 Vercel 的 webh
 
 解析规则：`买入 600519 100股 1500`、`买入600519 100@1500`、`600515 加仓 300 2.37`（`手` 按 100 股折算）、`卖出 601991 200股 4.41`、`入金 5000`、`出金 2000`、`持仓`。
 
+**webhook 自愈**：同一个 bot 只能有一个消费入口，本地长轮询机器人启动时会 `deleteWebhook`，云端随即收不到消息。Vercel 进程在首个请求时会自动 `setWebhook`（`TELEGRAM_AUTO_WEBHOOK=true`，缺省开），URL 优先取 `TELEGRAM_WEBHOOK_URL`，否则用 Vercel 的稳定生产域名（`VERCEL_PROJECT_PRODUCTION_URL`，回退 `VERCEL_URL`）拼出——不要拿 `VERCEL_URL` 当长期地址，它每次部署都变。
+
+- 自检：`GET /api/telegram/webhook`（带 `CRON_SECRET` 鉴权）返回当前是否已注册、生效 URL 与开关状态；
+- 手动恢复：`GET /api/telegram/webhook?force=1` 立即重新注册——本地机器人跑完切回云端时用这条。
+
 ### 本地常驻机器人（可选，写完整台账数据库）
 
 需要写真正的 SQLite 台账（完整交易流水、FIFO 成本、盈亏分析）时，才在平板或电脑常驻这个机器人；它与云端 webhook 互斥，脚本启动会 `deleteWebhook`，之后云端不再收消息：
