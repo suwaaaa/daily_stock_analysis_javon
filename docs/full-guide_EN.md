@@ -1823,14 +1823,14 @@ curl "https://api.telegram.org/bot<token>/setWebhook" \
 ```
 
 5. **Use it**: send the holdings screenshot to the bot as a photo (not a file). Vercel parses it, stores it in Upstash and replies with the holding count. Send `/holdings` to inspect the stored snapshot.
-   A trade-record screenshot also works (“成交记录 / 历史成交 / 交割单”): when the holdings parse comes back empty the same image is parsed as trades, each row is booked into the ledger, and the bot replies with the number of booked trades (`已按成交记录入账 N 笔`). Rows are keyed by `tg-img-<chat>-<message_id>-<index>`, so resending the same picture cannot double-book.
+   A trade-record screenshot also works (“成交记录 / 历史成交 / 交割单”): when the holdings parse comes back empty the same image is parsed as trades, each row is booked into the ledger, and the bot replies with the number of booked trades (`已按成交记录入账 N 笔`). Rows are keyed by `tg-img-<chat>-<message_id>-<index>`, and each fill is additionally deduplicated by content fingerprint (trade date + symbol + side + quantity + price; a text command without a date uses the booking day): within one chat only the earliest booking is kept, so a different message, an overlapping screenshot or a text entry repeating the same fill is skipped and reported as `另有 N 笔重复，已跳过`, or `这些成交之前已经入账过` when nothing new was booked. Two genuine fills with the same day, price and quantity collapse into one.
    Text commands are booked in the cloud as well: `买入 600519 100股 1500`, `卖出 601991 200股 4.41`, `入金 5000`, `出金 2000`, `持仓` (query). Parsing and writes happen inside Vercel — no local machine, proxy or database, so a powered-off PC does not matter.
 6. **Dispatch with holdings**: on each cron tick Vercel loads the snapshot and passes it as the `holdings_json` workflow-dispatch input; the workflow adds `--with-portfolio` when it is non-empty, so each analysis carries quantity and cost. The schedule is weekdays only (Mon-Fri, UTC 01:45 / 06:30 = 09:45 / 14:30 Beijing) with nothing on weekends, and Vercel Cron automatically sends `Authorization: Bearer <CRON_SECRET>`, so a 200 for those ticks is expected — do not delete the two crons while hunting a 401.
 
 Limits and caveats:
 
 - Without KV configured the endpoint returns 503 and the cron still dispatches a plain analysis; the main path is unaffected.
-- Handles Telegram photo messages (max 5MB) and text commands; a photo is parsed as holdings first and, when that yields nothing, as trade records (so a trade screenshot costs two vision calls). An in-flight KV marker deduplicates retried updates; text trades use `HSETNX` on `portfolio:tg:trades` / `portfolio:tg:cash` keyed by `tg-<chat>-<message_id>`, trade screenshots use `tg-img-<chat>-<message_id>-<index>`, so neither a redelivery nor a resent picture can double-book.
+- Handles Telegram photo messages (max 5MB) and text commands; a photo is parsed as holdings first and, when that yields nothing, as trade records (so a trade screenshot costs two vision calls). An in-flight KV marker deduplicates retried updates; text trades use `HSETNX` on `portfolio:tg:trades` / `portfolio:tg:cash` keyed by `tg-<chat>-<message_id>`, trade screenshots use `tg-img-<chat>-<message_id>-<index>`, so neither a redelivery nor a resent picture can double-book. When the same fill arrives through a different message, overlapping screenshot or text entry, a content fingerprint keeps only the earliest booking, and reading the ledger also prunes duplicates left behind by earlier releases.
 - Holdings are sensitive: the data passes through Telegram, Vercel and Upstash. Use the local `scripts/import_portfolio_screenshot.py` path when that is unacceptable.
 - Holdings travel only through the dispatch input; nothing is written into repository files or task payloads.
 
@@ -1838,7 +1838,7 @@ Limits and caveats:
 
 Telegram text commands (buy / sell / deposit / withdraw / query) are parsed by the Vercel webhook and written to Upstash KV, with no tablet or PC involved:
 
-- Trades: `portfolio:tg:trades` (HASH, field `tg-<chat>-<message_id>`), idempotent via `HSETNX`;
+- Trades: `portfolio:tg:trades` (HASH, field `tg-<chat>-<message_id>` or `tg-img-<chat>-<message_id>-<index>` for trade screenshots), idempotent via `HSETNX`; fills are additionally deduplicated by the fingerprint “trade date + symbol + side + quantity + price”, and reading the ledger (`/overview` or any booking) prunes historical duplicates;
 - Cash: `portfolio:tg:cash` (HASH), cash = deposits − withdrawals;
 - Positions still come from the holdings screenshot: the snapshot is authoritative as of its `as_of`, and text trades dated after it are stacked on top; without a screenshot positions are derived from text trades alone;
 - `/overview` renders a “文字台账” section with cash, recent trades, cash history and provenance; missing values show “-”.
@@ -1874,7 +1874,7 @@ Accepted messages:
 Boundaries:
 
 - One consumer per bot. The script calls `deleteWebhook` on start, so Vercel stops receiving updates; to go back, `setWebhook` again and stop the script — never both.
-- Text writes are idempotent via `trade_uid=tg-<chat>-<message_id>`; a redelivered update replies "already recorded" instead of double-writing.
+- Text writes are idempotent via `trade_uid=tg-<chat>-<message_id>`; a redelivered update replies "already recorded" instead of double-writing. An identical fill (same date, symbol, side, quantity and price) is booked only once even under a new message id.
 - Oversell / unknown account errors are reported and nothing is written.
 
 ### Backup backend: run the same service on a PC

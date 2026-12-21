@@ -36,6 +36,13 @@ class _FakeKv:
             for field, value in self.hashes.get(parts[1], {}).items():
                 out.extend([field, value])
             return out
+        if name == "HDEL":
+            bucket = self.hashes.get(parts[1], {})
+            removed = 0
+            for field in parts[2:]:
+                if bucket.pop(field, None) is not None:
+                    removed += 1
+            return removed
         raise AssertionError(f"unexpected KV command: {parts}")
 
 
@@ -143,6 +150,48 @@ class TradeScreenshotIngestTest(unittest.TestCase):
             )
 
         self.assertEqual(len(self.kv.hashes["portfolio:tg:trades"]), 2)
+
+    def test_overlapping_screenshot_only_books_the_new_fill(self) -> None:
+        vercel_app._book_screenshot_trades(TRADE_ROWS, 12345, 92)
+        new_row = {
+            "symbol": "600515",
+            "name": "海南机场",
+            "side": "sell",
+            "quantity": 600.0,
+            "price": 2.43,
+            "trade_date": date(2026, 12, 18),
+            "amount": 1458.0,
+            "fee": 0.0,
+        }
+        replay = [new_row, TRADE_ROWS[1]]
+
+        reply = vercel_app._book_screenshot_trades(replay, 12345, 93)
+
+        bucket = self.kv.hashes["portfolio:tg:trades"]
+        self.assertEqual(len(bucket), 3)
+        self.assertNotIn("tg-img-12345-93-1", bucket)
+        self.assertIn("tg-img-12345-93-0", bucket)
+        self.assertIn("已按成交记录入账 1 笔", reply)
+        self.assertIn("1 笔重复", reply)
+
+    def test_text_booked_fill_is_not_booked_again_from_a_screenshot(self) -> None:
+        vercel_app._handle_text_command(
+            {"message_id": 51, "chat": {"id": 12345}, "text": "卖出 600515 600股 2.43"}
+        )
+        row = {
+            "symbol": "600515",
+            "name": "海南机场",
+            "side": "sell",
+            "quantity": 600.0,
+            "price": 2.43,
+            "trade_date": date.today(),
+            "amount": 1458.0,
+            "fee": 0.0,
+        }
+        reply = vercel_app._book_screenshot_trades([row], 12345, 94)
+
+        self.assertEqual(len(self.kv.hashes["portfolio:tg:trades"]), 1)
+        self.assertIn("已经入账过", reply)
 
 
 class NormalizeTradesTest(unittest.TestCase):

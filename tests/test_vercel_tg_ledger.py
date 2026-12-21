@@ -31,6 +31,13 @@ class _FakeKv:
                 return 0
             bucket[field] = value
             return 1
+        if name == "HDEL":
+            bucket = self.hashes.get(parts[1], {})
+            removed = 0
+            for field in parts[2:]:
+                if bucket.pop(field, None) is not None:
+                    removed += 1
+            return removed
         raise AssertionError(f"unexpected KV command: {parts}")
 
 
@@ -131,6 +138,80 @@ class TextCommandLedgerTest(unittest.TestCase):
         self.assertIn("文字台账", page)
         self.assertIn("600519", page)
         self.assertIn("最近交易", page)
+
+    # -- content dedupe -------------------------------------------------
+    def test_same_fill_from_another_message_is_not_booked_twice(self) -> None:
+        vercel_app._handle_text_command(
+            {"message_id": 21, "chat": {"id": 12345}, "text": "买入 600519 100股 1500"}
+        )
+        vercel_app._handle_text_command(
+            {"message_id": 22, "chat": {"id": 12345}, "text": "买入 600519 100股 1500"}
+        )
+        self.assertEqual(len(self.kv.hashes["portfolio:tg:trades"]), 1)
+        self.assertIn("已经入账过", self.sent[-1][1])
+
+    def test_fills_differing_in_any_field_are_kept(self) -> None:
+        for message_id, text in (
+            (31, "买入 600519 100股 1500"),
+            (32, "买入 600519 200股 1500"),
+            (33, "卖出 600519 100股 1500"),
+            (34, "买入 600519 100股 1501"),
+        ):
+            vercel_app._handle_text_command(
+                {"message_id": message_id, "chat": {"id": 12345}, "text": text}
+            )
+        self.assertEqual(len(self.kv.hashes["portfolio:tg:trades"]), 4)
+
+    def test_existing_duplicate_fills_are_pruned_keeping_earliest(self) -> None:
+        bucket = self.kv.hashes.setdefault("portfolio:tg:trades", {})
+
+        def put(uid: str, created_at: str, price: float) -> None:
+            bucket[uid] = json.dumps(
+                {
+                    "id": uid,
+                    "account_id": 1,
+                    "symbol": "600641",
+                    "trade_date": "2026-12-09",
+                    "side": "buy",
+                    "quantity": 100.0,
+                    "price": price,
+                    "created_at": created_at,
+                }
+            )
+
+        put("tg-12345-1", "2026-12-09T02:00:00+00:00", 30.6)
+        put("tg-img-12345-90-0", "2026-12-12T05:10:00+00:00", 30.60)
+        put("tg-img-12345-91-1", "2026-12-21T14:36:40+00:00", 30.6)
+        put("tg-12345-2", "2026-12-10T02:00:00+00:00", 32.25)
+
+        rows = vercel_app.load_tg_trades()
+
+        self.assertEqual([row["id"] for row in rows], ["tg-12345-2", "tg-12345-1"])
+        self.assertEqual(
+            set(self.kv.hashes["portfolio:tg:trades"]),
+            {"tg-12345-1", "tg-12345-2"},
+        )
+
+    def test_pruned_trades_are_replayable(self) -> None:
+        bucket = self.kv.hashes.setdefault("portfolio:tg:trades", {})
+        for uid, created_at in (("a", "2026-12-09T02:00:00+00:00"), ("b", "2026-12-12T05:10:00+00:00")):
+            bucket[uid] = json.dumps(
+                {
+                    "id": uid,
+                    "account_id": 1,
+                    "symbol": "600641",
+                    "trade_date": "2026-12-09",
+                    "side": "buy",
+                    "quantity": 100.0,
+                    "price": 30.6,
+                    "created_at": created_at,
+                }
+            )
+        with patch.object(vercel_app, "load_holdings", return_value=None):
+            ledger = vercel_app.load_tg_ledger()
+        position = next(row for row in ledger["positions"] if row["symbol"] == "600641")
+        self.assertEqual(position["quantity"], 100.0)
+        self.assertEqual(len(ledger["trades"]), 1)
 
 
 if __name__ == "__main__":

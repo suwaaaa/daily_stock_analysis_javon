@@ -36,6 +36,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 logger = logging.getLogger(__name__)
 
+# httpx logs every request URL at INFO, which would print the Telegram bot
+# token (part of the API URL) into the runtime logs. Keep only warnings.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 _GITHUB_API = "https://api.github.com"
 _TELEGRAM_API = "https://api.telegram.org"
 _TELEGRAM_WEBHOOK_PATH = "/api/telegram/webhook"
@@ -201,6 +206,12 @@ def _kv_hset_nx(key: str, field: str, value: str) -> bool:
     return bool(_kv_command(["HSETNX", key, field, value]))
 
 
+def _kv_hdel(key: str, fields: List[str]) -> int:
+    if not fields:
+        return 0
+    return int(_kv_command(["HDEL", key, *fields]) or 0)
+
+
 def _load_tg_hash(key: str) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for raw in _kv_hgetall(key).values():
@@ -214,9 +225,64 @@ def _load_tg_hash(key: str) -> List[Dict[str, Any]]:
     return rows
 
 
+def _tg_trade_fingerprint(row: Dict[str, Any]) -> str:
+    """Content identity of one fill (screenshots carry no broker trade id).
+
+    Trade date, symbol, side, quantity and price must all match for two rows
+    to be treated as the same fill. Rows missing any of them return an empty
+    fingerprint and are never merged.
+    """
+    symbol = str(row.get("symbol") or "").strip().upper()
+    side = str(row.get("side") or "").strip().lower()
+    day = str(row.get("trade_date") or "").strip()
+    try:
+        quantity = round(float(row.get("quantity") or 0), 6)
+        price = round(float(row.get("price") or 0), 4)
+    except (TypeError, ValueError):
+        return ""
+    if not (symbol and side and day and quantity > 0 and price > 0):
+        return ""
+    return f"{day}|{symbol}|{side}|{quantity:g}|{price:.4f}"
+
+
+def _dedupe_tg_trades(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop repeated fills stored under different fields and prune the KV hash.
+
+    Older releases keyed screenshot trades by message id and row index, so an
+    overlapping screenshot booked the same fill again under a new field. Keep
+    the earliest booking of each fingerprint and delete the extra hash fields.
+    Deletion is best-effort: a KV error still returns the deduplicated view.
+    """
+    ordered = sorted(
+        rows,
+        key=lambda row: (str(row.get("created_at") or ""), str(row.get("id") or "")),
+    )
+    kept: List[Dict[str, Any]] = []
+    dropped: List[str] = []
+    seen: set[str] = set()
+    for row in ordered:
+        fingerprint = _tg_trade_fingerprint(row)
+        if fingerprint and fingerprint in seen:
+            uid = str(row.get("id") or "")
+            if uid:
+                dropped.append(uid)
+            continue
+        if fingerprint:
+            seen.add(fingerprint)
+        kept.append(row)
+    if dropped and kv_configured():
+        try:
+            removed = _kv_hdel(_TG_TRADES_KEY, dropped)
+            logger.info("Pruned duplicate telegram trade(s) from the kv ledger: %d", removed)
+        except RuntimeError as exc:
+            logger.warning("Duplicate telegram trade cleanup deferred: %s", type(exc).__name__)
+    return kept
+
+
 def load_tg_trades() -> List[Dict[str, Any]]:
-    """Return text-booked trades, newest first."""
+    """Return text-booked trades, newest first, with duplicate fills pruned."""
     rows = _load_tg_hash(_TG_TRADES_KEY)
+    rows = _dedupe_tg_trades(rows)
     rows.sort(
         key=lambda row: (str(row.get("trade_date") or ""), str(row.get("id") or "")),
         reverse=True,
@@ -358,6 +424,11 @@ class _KvLedger:
             "note": note or "",
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        fingerprint = _tg_trade_fingerprint(row)
+        if fingerprint and any(
+            _tg_trade_fingerprint(existing) == fingerprint for existing in load_tg_trades()
+        ):
+            raise PortfolioConflictError(f"duplicate trade: {fingerprint}")
         if not _kv_hset_nx(_TG_TRADES_KEY, uid, json.dumps(row, ensure_ascii=False)):
             raise PortfolioConflictError(f"duplicate trade_uid: {uid}")
         return {"id": uid}
