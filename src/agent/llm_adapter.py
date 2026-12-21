@@ -118,6 +118,15 @@ _REASONING_EFFORT_LOW_MODELS: Dict[str, dict] = {
     "minimax-m3.1-flash": {"reasoning_effort": "low"},
 }
 
+# Models that think by default and bill hidden reasoning against max_tokens.
+# Structured (JSON) analysis asks them to skip thinking so the whole completion
+# budget is spent on the answer; explicit configuration still wins.
+_STRUCTURED_OUTPUT_DISABLE_THINKING_MODELS: List[str] = [
+    "deepseek-flash",
+    "deepseek-v4-pro",
+]
+_DISABLE_THINKING_EXTRA_BODY: Dict[str, dict] = {"thinking": {"type": "disabled"}}
+
 # Custom model pricing for models not in LiteLLM's built-in price list.
 # Official MiniMax pricing: https://platform.minimax.io/docs/guides/pricing-paygo
 # - MiniMax-M3.1-Flash: $0.15/M input, $0.60/M output, $0.015/M cache reads.
@@ -331,6 +340,21 @@ def get_thinking_extra_body(model: str) -> Optional[dict]:
     )
 
 
+def get_structured_output_thinking_extra_body(model: str) -> Optional[dict]:
+    """Return extra_body for structured (JSON) generation calls, or None.
+
+    DeepSeek Flash/Pro enable hidden reasoning by default and count those
+    tokens against ``max_tokens``, so a long analysis JSON can hit the cap and
+    be truncated mid-object. Structured calls therefore request
+    ``thinking: disabled`` for those models. Every other model keeps the
+    regular :func:`get_thinking_extra_body` payload; explicit deployment or
+    request configuration still wins through ``merge_thinking_extra_body``.
+    """
+    if _model_matches(model, _STRUCTURED_OUTPUT_DISABLE_THINKING_MODELS):
+        return copy.deepcopy(_DISABLE_THINKING_EXTRA_BODY)
+    return get_thinking_extra_body(model)
+
+
 def merge_thinking_extra_body(
     params: Mapping[str, Any],
     default_extra: Optional[Mapping[str, Any]],
@@ -362,8 +386,14 @@ def merge_thinking_extra_body(
 
 def apply_thinking_extra_body_to_model_list(
     model_list: Optional[List[Dict[str, Any]]],
+    *,
+    structured_output: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Return a copied Router model_list with per-deployment default extra_body merged."""
+    """Return a copied Router model_list with per-deployment default extra_body merged.
+
+    ``structured_output=True`` uses the JSON-analysis defaults (hidden reasoning
+    disabled for DeepSeek Flash/Pro) instead of the conversational defaults.
+    """
     prepared: List[Dict[str, Any]] = []
     for entry in model_list or []:
         if not isinstance(entry, dict):
@@ -375,7 +405,10 @@ def apply_thinking_extra_body_to_model_list(
             continue
         wire_model = str(raw_params.get("model") or entry.get("model_name") or "").strip()
         model_short = wire_model.split("/")[-1] if "/" in wire_model else wire_model
-        default_extra = get_thinking_extra_body(model_short)
+        if structured_output:
+            default_extra = get_structured_output_thinking_extra_body(model_short)
+        else:
+            default_extra = get_thinking_extra_body(model_short)
         if not default_extra:
             prepared.append(dict(entry))
             continue

@@ -129,6 +129,8 @@ DEEPSEEK_API_KEY=sk-xxxxxxxxxxxxxxxx
 *仅填这一行时，系统默认使用 `deepseek/deepseek-flash`（旧别名 `deepseek/deepseek-v4-flash` 仅临时兼容）。*
 `deepseek-chat` / `deepseek-reasoner` 已被 DeepSeek 官方公告于 2026/07/24 停用，旧配置请迁移；新配置建议通过 Web 快速渠道或显式 `LITELLM_MODEL=deepseek/deepseek-flash` 迁移到 `deepseek-flash` / `deepseek-v4-pro`。
 
+> **DeepSeek 结构化分析关闭隐藏推理**：`deepseek-flash` / `deepseek-v4-pro` 默认开启思考，隐藏的推理 token 同样计入 `max_tokens`（本仓库个股分析与大盘复盘上限 8192）；长 JSON 可能因此被截断，报 `LLM response is not valid JSON`。主分析（结构化 JSON 调用）会对这两个模型默认发送 `extra_body.thinking.type: disabled`，把预算全部留给答案；问股 Agent 的思考模式不受影响。若你在 YAML 的 `litellm_params.extra_body.thinking`（或顶层 `thinking`）显式写了 `enabled`，以你的显式配置为准。
+
 ### 示例 3：使用 Gemini 免费 API
 ```env
 # 填入你获取的 Google Gemini Key
@@ -535,6 +537,7 @@ VISION_PROVIDER_PRIORITY=gemini,anthropic,openai
 | **错误码报 400 或 401 或 Invalid API Key** | API Key 填错、少复制了一截、账号充值没到账、或者模型名字敲错（极度常见）。 | 1. 检查复制的 Key 前后是否有误填空格。<br> 2. 检查 Base URL 最后是不是少了一个 `/v1`。<br> 3. 检查模型名是否少写了 `openai/` 之类的前缀！ |
 | **Kimi K2.6 报 `invalid temperature`（可能提示只允许 `1.0` 或 `0.6`）** | 该模型按 thinking / non-thinking 模式要求不同固定 temperature；旧配置或调用入口可能还在传 `0.7`。 | 升级后系统会对 `kimi-k2.6` 默认 / thinking 请求自动使用 `temperature=1.0`；如果你在 LiteLLM YAML 路由里显式关闭 thinking，则自动改用 `0.6`。模型名建议写成 `openai/kimi-k2.6` 并配合 Moonshot / 聚合平台的 OpenAI 兼容 Base URL 与 API Key。非 Kimi fallback 仍会继续使用你配置的 `LLM_TEMPERATURE`。 |
 | **GPT-5 / GPT-6 / o 系列报 `temperature` 不支持或只允许默认值** | 这类模型只接受服务端默认采样参数，但旧调用入口会显式传 `0.7`。 | 升级后请求层会省略 `temperature`，让服务端使用默认值；`.env` / Web 设置中的 `LLM_TEMPERATURE` 不会被改写，切回普通模型后仍按原值发送。 |
+| **DeepSeek 分析偶发或频繁报 `LLM response is not valid JSON`** | `deepseek-flash` / `deepseek-v4-pro` 默认开启思考，推理 token 也计入 `max_tokens`（默认 8192）；长 JSON 被截断后无法通过校验。 | 主分析现已对这两个模型默认关闭隐藏思考（不影响问股 Agent）；如仍偶发，请在渠道 / LiteLLM YAML 的 `litellm_params.extra_body.thinking` 里显式设置 `{"type": "disabled"}`，或换用输出更短的模型。 |
 | **转圈转不停，最后报 Timeout / ConnectionRefused 等** | 1. 在国内使用国外原版（像 Google、OpenAI），没开代理被墙了。<br>2. 你买的云服务器压根不能出境。 | 非常推荐使用**国内官方**（如DeepSeek、阿里）或者各种**兼容 OpenAI 的聚合中转接口**。因为中转站把网络问题帮你解决好了。 |
 | **Ollama 报 404、`Could not get model info` 或 `api/generate/api/show`** | 误用 `OPENAI_BASE_URL` 配置 Ollama，系统会错误拼接 URL | 改用 `OLLAMA_API_BASE=http://localhost:11434` 或渠道模式（`LLM_CHANNELS=ollama` + `LLM_OLLAMA_BASE_URL`） |
 

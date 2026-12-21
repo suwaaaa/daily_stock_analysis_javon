@@ -24,7 +24,7 @@ from litellm import Router
 
 from src.agent.llm_adapter import (
     apply_thinking_extra_body_to_model_list,
-    get_thinking_extra_body,
+    get_structured_output_thinking_extra_body,
     merge_thinking_extra_body,
     resolve_fallback_litellm_wire_models,
     register_fallback_model_pricing,
@@ -3179,7 +3179,10 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                     self._litellm_available = True
                     logger.info("Analyzer LLM: Hermes-only route will use direct no-proxy completion")
                     return
-            prepared_router_model_list = apply_thinking_extra_body_to_model_list(router_model_list)
+            prepared_router_model_list = apply_thinking_extra_body_to_model_list(
+                router_model_list,
+                structured_output=True,
+            )
             try:
                 self._router = Router(
                     model_list=prepared_router_model_list,
@@ -3226,7 +3229,10 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                 legacy_model_list = configured_model_list
 
         if len(legacy_model_list) > 1:
-            prepared_legacy_model_list = apply_thinking_extra_body_to_model_list(legacy_model_list)
+            prepared_legacy_model_list = apply_thinking_extra_body_to_model_list(
+                legacy_model_list,
+                structured_output=True,
+            )
             self._legacy_router_model_list = prepared_legacy_model_list
             try:
                 self._router = Router(
@@ -3469,7 +3475,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             hermes_short = hermes_wire_model.split("/")[-1] if "/" in hermes_wire_model else hermes_wire_model
             merged_hermes_extra = merge_thinking_extra_body(
                 params,
-                get_thinking_extra_body(hermes_short),
+                get_structured_output_thinking_extra_body(hermes_short),
             )
             if merged_hermes_extra is not None:
                 hermes_kwargs["extra_body"] = merged_hermes_extra
@@ -4088,7 +4094,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                     )
 
                 model_short = model.split("/")[-1] if "/" in model else model
-                extra = get_thinking_extra_body(model_short)
+                extra = get_structured_output_thinking_extra_body(model_short)
                 call_kwargs: Dict[str, Any] = {
                     "model": model,
                     "messages": [
@@ -4104,7 +4110,10 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                     or (self._router and model == config.litellm_model and not use_channel_router)
                 )
                 if uses_router and getattr(self, "_router_has_merged_extra_body", False):
-                    recovery_model_list = apply_thinking_extra_body_to_model_list(recovery_model_list)
+                    recovery_model_list = apply_thinking_extra_body_to_model_list(
+                        recovery_model_list,
+                        structured_output=True,
+                    )
                 else:
                     if not uses_router:
                         try:
