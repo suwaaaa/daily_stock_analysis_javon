@@ -170,10 +170,10 @@ P3 introduces three route filters (comma-separated channels from `wechat,dingtal
 | --- | --- | --- |
 | `report` | `NOTIFICATION_REPORT_CHANNELS` | Single stock, batch daily report, market review, merged email, Feishu doc success links |
 | `alert` | `NOTIFICATION_ALERT_CHANNELS` | `EventMonitor` triggered alert deliveries |
-| `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | Analysis timeout partial reports (`runtime_scheduler.py` / `analysis_timeout_partial.py`, controlled by `DSA_TIMEOUT_PARTIAL_NOTIFY`, default `true`); when blank, broadcasts to all configured static channels |
+| `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | Analysis timeout partial reports (`runtime_scheduler.py` / `analysis_timeout_partial.py`, controlled by `DSA_TIMEOUT_PARTIAL_NOTIFY`, default `true`) |
 
-- Blank: preserves legacy behavior (broadcasts to all configured static channels).
-- Non-empty: sends only to the intersection of the route list and configured static channels (never falls back to all channels if empty).
+- Blank: sends only to the configured QQ Bot (`qqbot`) by default; when QQ Bot is not configured it preserves legacy behavior and broadcasts to all configured static channels.
+- Non-empty: sends only to the intersection of the route list and configured static channels (never falls back to all channels if empty). Use `wechat` for WeCom (requires `WECHAT_WEBHOOK_URL`) or `pushplus` for WeChat push (requires `PUSHPLUS_TOKEN`); multiple channels can be listed, e.g. `qqbot,wechat`.
 - Interactive bot triggers (`send_to_context()`) reply directly to the originating chat session without route restrictions and skip static broadcast channels when a chat context is attached.
 - Route filtering runs before `MARKDOWN_TO_IMAGE_CHANNELS` conversion; `--check-notify` flags unknown channel names as errors and enabled-missing routed targets as warnings.
 

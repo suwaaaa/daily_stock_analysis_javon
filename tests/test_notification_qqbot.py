@@ -205,6 +205,35 @@ class QqbotChannelIntegrationTestCase(unittest.TestCase):
         self.assertEqual(valid, ["qqbot", "telegram"])
         self.assertEqual(invalid, ["bogus"])
 
+    @mock.patch("src.notification.get_config")
+    def test_empty_routes_prefer_configured_qqbot(self, mock_get_config):
+        mock_get_config.return_value = _qqbot_config(
+            wechat_webhook_url="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+            pushplus_token="pushplus-token",
+        )
+        service = NotificationService()
+
+        self.assertEqual(
+            set(service.get_available_channels()),
+            {NotificationChannel.QQBOT, NotificationChannel.WECHAT, NotificationChannel.PUSHPLUS},
+        )
+        for route_type in ("report", "alert", "system_error"):
+            self.assertEqual(service.get_channels_for_route(route_type), [NotificationChannel.QQBOT])
+
+    @mock.patch("src.notification.get_config")
+    def test_explicit_route_can_select_wecom_or_wechat_pushplus(self, mock_get_config):
+        mock_get_config.return_value = _qqbot_config(
+            wechat_webhook_url="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+            pushplus_token="pushplus-token",
+            notification_report_channels=["pushplus"],
+            notification_alert_channels=["wechat"],
+        )
+        service = NotificationService()
+
+        self.assertEqual(service.get_channels_for_route("report"), [NotificationChannel.PUSHPLUS])
+        self.assertEqual(service.get_channels_for_route("alert"), [NotificationChannel.WECHAT])
+        self.assertEqual(service.get_channels_for_route("system_error"), [NotificationChannel.QQBOT])
+
     @mock.patch.dict(
         os.environ,
         {

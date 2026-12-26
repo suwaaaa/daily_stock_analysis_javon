@@ -64,6 +64,17 @@ describe('NotificationTestPanel', () => {
     expect(screen.getByText('https://example.com/hook?token=***')).toBeInTheDocument();
   });
 
+  it('defaults the test channel to QQ Bot and keeps WeCom and WeChat options', () => {
+    render(
+      <NotificationTestPanel items={[]} maskToken="******" />,
+    );
+
+    expect(screen.getByLabelText('渠道')).toHaveValue('qqbot');
+    expect(screen.getByRole('option', { name: 'QQ 机器人' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '企业微信' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '微信 (PushPlus)' })).toBeInTheDocument();
+  });
+
   it('uses translated defaults when UI language changes and user has not edited fields', async () => {
     localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'zh');
 

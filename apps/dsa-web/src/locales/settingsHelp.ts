@@ -1243,12 +1243,12 @@ const settingsHelpZhCN: SettingsHelpMap = {
   'settings.notification.channel_routing': {
     title: '通知渠道路由',
     summary: '为不同类型的通知指定目标推送渠道。',
-    usage: '三个路由字段分别控制报告推送、告警推送和系统错误推送的目标渠道。使用英文逗号分隔渠道名；留空则推送到所有已配置渠道。',
+    usage: '三个路由字段分别控制报告推送、告警推送和系统错误推送的目标渠道。使用英文逗号分隔渠道名；留空时默认只推送到已配置的 QQ 机器人，未配置 QQ 机器人时才推送到所有已配置渠道。可选企业微信（wechat，需 WECHAT_WEBHOOK_URL）与微信（pushplus，需 PUSHPLUS_TOKEN），填写后只发送到列出的已配置渠道。',
     valueNotes: [
       'NOTIFICATION_REPORT_CHANNELS 控制日常分析报告推送渠道。',
       'NOTIFICATION_ALERT_CHANNELS 控制事件告警推送渠道。',
       'NOTIFICATION_SYSTEM_ERROR_CHANNELS 控制系统错误推送渠道。',
-      '可用渠道取决于已配置的通知渠道（如 email、feishu、telegram 等）。',
+      '可用渠道取决于已配置的通知渠道；QQ 机器人（qqbot）为默认渠道，可选渠道仍支持仓库中的其他通知渠道。',
     ],
     impact: ['影响不同通知类型的推送目标。'],
     notes: ['指定的渠道必须已完成对应配置，否则不会生效。'],
@@ -2542,12 +2542,12 @@ const settingsHelpEnUS: SettingsHelpMap = {
   'settings.notification.channel_routing': {
     title: 'Notification Channel Routing',
     summary: 'Specifies target push channels for different notification types.',
-    usage: 'Three routing fields control the target channels for report pushes, alert pushes, and system error pushes. Use comma-separated channel names. Leave empty to push to all configured channels.',
+    usage: 'Three routing fields control the target channels for report pushes, alert pushes, and system error pushes. Use comma-separated channel names. When empty, notifications go to the configured QQ Bot by default and fall back to all configured channels only when QQ Bot is not configured. Optional alternatives include WeCom (wechat, requires WECHAT_WEBHOOK_URL) and WeChat (pushplus, requires PUSHPLUS_TOKEN); when set, only the listed configured channels receive notifications.',
     valueNotes: [
       'NOTIFICATION_REPORT_CHANNELS controls daily analysis report delivery.',
       'NOTIFICATION_ALERT_CHANNELS controls event alert delivery.',
       'NOTIFICATION_SYSTEM_ERROR_CHANNELS controls system error delivery.',
-      'Available channels depend on configured notification channels (e.g. email, feishu, telegram).',
+      'Available channels depend on configured notification channels; QQ Bot (qqbot) is the default and other supported repository channels remain available as alternatives.',
     ],
     impact: ['Affects the push targets for different notification types.'],
     notes: ['Specified channels must be properly configured, or they will not work.'],

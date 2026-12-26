@@ -27,6 +27,7 @@ from src.config import Config, get_config
 from src.enums import ReportType
 from src.market_phase_summary import format_public_market_status_line, format_public_phase_pack_excerpt
 from src.notification_routing import (
+    DEFAULT_NOTIFICATION_CHANNEL,
     get_notification_route_config,
     split_notification_route_channels,
 )
@@ -598,7 +599,8 @@ class NotificationService(
         """Return channels allowed for a route type.
 
         ``route_type=None`` keeps the legacy behavior and returns all supplied
-        static channels. Empty route config also keeps all supplied channels.
+        static channels. Empty route config prefers a configured QQ Bot channel;
+        if QQ Bot is not enabled it falls back to all supplied static channels.
         Non-empty route config that matches no enabled channel returns an empty
         list.
         """
@@ -613,6 +615,12 @@ class NotificationService(
 
         configured_route_channels = getattr(self._config, route_config["config_attr"], []) or []
         if not configured_route_channels:
+            preferred = [
+                channel for channel in target_channels
+                if channel.value == DEFAULT_NOTIFICATION_CHANNEL
+            ]
+            if preferred:
+                return preferred
             return target_channels
 
         valid_channels, invalid_channels = split_notification_route_channels(configured_route_channels)
