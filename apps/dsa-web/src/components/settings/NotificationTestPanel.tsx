@@ -14,7 +14,9 @@ import { SettingsSectionCard } from './SettingsSectionCard';
 
 function getChannelOptions(language: 'zh' | 'en'): Array<{ value: NotificationTestChannel; label: string }> {
   return [
+    { value: 'qqbot', label: language === 'en' ? 'QQ Bot' : 'QQ 机器人' },
     { value: 'wechat', label: language === 'en' ? 'WeCom' : '企业微信' },
+    { value: 'pushplus', label: language === 'en' ? 'WeChat (PushPlus)' : '微信 (PushPlus)' },
     { value: 'feishu', label: language === 'en' ? 'Feishu Webhook' : '飞书 Webhook' },
     { value: 'dingtalk', label: language === 'en' ? 'DingTalk' : '钉钉' },
     { value: 'telegram', label: 'Telegram' },
@@ -22,8 +24,6 @@ function getChannelOptions(language: 'zh' | 'en'): Array<{ value: NotificationTe
     { value: 'pushover', label: 'Pushover' },
     { value: 'ntfy', label: 'ntfy' },
     { value: 'gotify', label: 'Gotify' },
-    { value: 'pushplus', label: 'PushPlus' },
-    { value: 'qqbot', label: language === 'en' ? 'QQ Bot' : 'QQ 机器人' },
     { value: 'serverchan3', label: 'ServerChan3' },
     { value: 'custom', label: language === 'en' ? 'Custom Webhook' : '自定义 Webhook' },
     { value: 'discord', label: 'Discord' },
@@ -52,7 +52,7 @@ export const NotificationTestPanel: React.FC<NotificationTestPanelProps> = ({
   disabled = false,
 }) => {
   const { language, t } = useUiLanguage();
-  const [channel, setChannel] = useState<NotificationTestChannel>('wechat');
+  const [channel, setChannel] = useState<NotificationTestChannel>('qqbot');
   const [title, setTitle] = useState(t('settings.notificationTestTitleValue'));
   const [content, setContent] = useState(t('settings.notificationTestContent'));
   const [timeoutSeconds, setTimeoutSeconds] = useState('20');

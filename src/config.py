@@ -1245,7 +1245,7 @@ class Config:
     astrbot_token: Optional[str] = None
     astrbot_url: Optional[str] = None
 
-    # 通知路由策略（Issue #1200 P3）：留空表示该类型使用全部已配置渠道
+    # 通知路由策略（Issue #1200 P3）：留空时优先使用 QQ 机器人；未配置 QQ 机器人时使用全部已配置渠道
     notification_report_channels: List[str] = field(default_factory=list)
     notification_alert_channels: List[str] = field(default_factory=list)
     notification_system_error_channels: List[str] = field(default_factory=list)

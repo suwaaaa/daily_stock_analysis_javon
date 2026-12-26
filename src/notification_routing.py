@@ -29,21 +29,35 @@ ROUTABLE_NOTIFICATION_CHANNELS: Tuple[str, ...] = (
 )
 ROUTABLE_NOTIFICATION_CHANNEL_SET = frozenset(ROUTABLE_NOTIFICATION_CHANNELS)
 
+# When none of the three notification route keys is configured, prefer the
+# official QQ Bot channel so deployments with QQ credentials only push there.
+# If QQ Bot is not configured we keep the legacy fallback (all enabled channels).
+DEFAULT_NOTIFICATION_CHANNEL = "qqbot"
+
 NOTIFICATION_ROUTE_CONFIGS: Dict[str, Dict[str, str]] = {
     "report": {
         "env_key": "NOTIFICATION_REPORT_CHANNELS",
         "config_attr": "notification_report_channels",
-        "description": "Routes stock, daily, and market-review report notifications.",
+        "description": (
+            "Routes stock, daily, and market-review report notifications. "
+            "Empty prefers a configured QQ Bot; without QQ Bot it keeps all configured channels."
+        ),
     },
     "alert": {
         "env_key": "NOTIFICATION_ALERT_CHANNELS",
         "config_attr": "notification_alert_channels",
-        "description": "Routes event-driven alert notifications.",
+        "description": (
+            "Routes event-driven alert notifications. "
+            "Empty prefers a configured QQ Bot; without QQ Bot it keeps all configured channels."
+        ),
     },
     "system_error": {
         "env_key": "NOTIFICATION_SYSTEM_ERROR_CHANNELS",
         "config_attr": "notification_system_error_channels",
-        "description": "Routes future system error notifications.",
+        "description": (
+            "Routes system error and analysis-timeout partial notifications. "
+            "Empty prefers a configured QQ Bot; without QQ Bot it keeps all configured channels."
+        ),
     },
 }
 

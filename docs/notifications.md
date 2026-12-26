@@ -234,12 +234,12 @@ P3 新增三类通知路由配置：
 | --- | --- | --- |
 | `report` | `NOTIFICATION_REPORT_CHANNELS` | 单股推送、聚合日报、大盘复盘、合并推送、飞书文档成功链接 |
 | `alert` | `NOTIFICATION_ALERT_CHANNELS` | EventMonitor 触发通知 |
-| `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | 预留能力；当前不新增自动系统错误生产者 |
+| `system_error` | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | 分析超时部分报告（`runtime_scheduler.py` / `analysis_timeout_partial.py`，由 `DSA_TIMEOUT_PARTIAL_NOTIFY` 控制，默认 `true`） |
 
 配置值为逗号分隔渠道枚举：`wechat,dingtalk,feishu,telegram,email,pushover,ntfy,gotify,pushplus,qqbot,serverchan3,custom,discord,slack,astrbot`。
 
-- 留空或未配置：保持旧行为，发送到所有已配置静态渠道。
-- 非空：只发送到路由列表与已配置渠道的交集；交集为空时不会 fallback 到全渠道。
+- 留空或未配置：默认只发送到已配置的 QQ 机器人（`qqbot`）；未配置 QQ 机器人时保持旧行为，发送到所有已配置静态渠道。
+- 非空：只发送到路由列表与已配置渠道的交集；交集为空时不会 fallback 到全渠道。需要企业微信可填 `wechat`（配置 `WECHAT_WEBHOOK_URL`），需要微信推送可填 `pushplus`（配置 `PUSHPLUS_TOKEN`）；可同时列出多个渠道，如 `qqbot,wechat`。
 - `send_to_context()` 不受路由限制，机器人会话上下文仍会收到触发任务的回复。
 - 交互式命令（钉钉会话、飞书会话、Telegram）带有来源上下文时，会跳过 `FEISHU_WEBHOOK_URL` 等静态通知渠道；`SCHEDULE`、CLI、API 或无来源上下文的任务仍按 report 路由发送。
 - 路由过滤发生在 Markdown 转图片前，`MARKDOWN_TO_IMAGE_CHANNELS` 只对路由后的渠道子集生效。

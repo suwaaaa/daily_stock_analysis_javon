@@ -3082,7 +3082,7 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     },
     "NOTIFICATION_REPORT_CHANNELS": {
         "title": "Report Notification Channels",
-        "description": "Comma-separated route for report notifications. Empty keeps all configured channels.",
+        "description": "Comma-separated route for report notifications. Empty prefers a configured QQ Bot; without QQ Bot it keeps all configured channels.",
         "category": "notification",
         "data_type": "array",
         "ui_control": "textarea",
@@ -3108,7 +3108,7 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     },
     "NOTIFICATION_ALERT_CHANNELS": {
         "title": "Alert Notification Channels",
-        "description": "Comma-separated route for event alert notifications. Empty keeps all configured channels.",
+        "description": "Comma-separated route for event alert notifications. Empty prefers a configured QQ Bot; without QQ Bot it keeps all configured channels.",
         "category": "notification",
         "data_type": "array",
         "ui_control": "textarea",
@@ -3134,7 +3134,7 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     },
     "NOTIFICATION_SYSTEM_ERROR_CHANNELS": {
         "title": "System Error Notification Channels",
-        "description": "Comma-separated route reserved for system error notifications. Empty keeps all configured channels.",
+        "description": "Comma-separated route for system error notifications. Empty prefers a configured QQ Bot; without QQ Bot it keeps all configured channels.",
         "category": "notification",
         "data_type": "array",
         "ui_control": "textarea",
