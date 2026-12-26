@@ -20,6 +20,7 @@ ROUTABLE_NOTIFICATION_CHANNELS: Tuple[str, ...] = (
     "ntfy",
     "gotify",
     "pushplus",
+    "qqbot",
     "serverchan3",
     "custom",
     "discord",

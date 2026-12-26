@@ -86,6 +86,9 @@ WEB_SETTINGS_HIDDEN_FROM_UI = {
     # CLI-only schedule-mode behavior (python main.py --schedule); the WebUI
     # runtime scheduler does not consult the startup dedup gate.
     "SCHEDULE_STARTUP_DEDUP",
+    # Self-hosted page-view counting is deployment configuration read at
+    # startup; it is intentionally not exposed as an editable Web setting.
+    "WEB_ANALYTICS_ENABLED",
 }
 
 _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
@@ -2730,6 +2733,65 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "validation": {},
         "display_order": 41,
     },
+    "QQBOT_APP_ID": {
+        "title": "QQ Bot App ID",
+        "description": "QQ official bot AppID used to request an access token for proactive notifications.",
+        "category": "notification",
+        "data_type": "string",
+        "ui_control": "text",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": None,
+        "options": [],
+        "validation": {},
+        "display_order": 55,
+    },
+    "QQBOT_CLIENT_SECRET": {
+        "title": "QQ Bot Client Secret",
+        "description": "QQ official bot AppSecret used to request an access token for proactive notifications.",
+        "category": "notification",
+        "data_type": "string",
+        "ui_control": "password",
+        "is_sensitive": True,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": None,
+        "options": [],
+        "validation": {},
+        "display_order": 56,
+    },
+    "QQBOT_TARGET_ID": {
+        "title": "QQ Bot Target ID",
+        "description": "Target user openid (c2c) or group openid (group) that receives QQ Bot proactive notifications.",
+        "category": "notification",
+        "data_type": "string",
+        "ui_control": "text",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": None,
+        "options": [],
+        "validation": {},
+        "display_order": 57,
+    },
+    "QQBOT_TARGET_TYPE": {
+        "title": "QQ Bot Target Type",
+        "description": "QQ Bot target type: c2c for private chat (default) or group for a group chat.",
+        "category": "notification",
+        "data_type": "string",
+        "ui_control": "select",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": "c2c",
+        "options": [
+            {"label": "Private chat (c2c)", "value": "c2c"},
+            {"label": "Group chat (group)", "value": "group"},
+        ],
+        "validation": {"enum": ["c2c", "group"]},
+        "display_order": 58,
+    },
     # ------------------------------------------------------------------
     # Notification – Server酱 / misc
     # ------------------------------------------------------------------
@@ -5118,6 +5180,36 @@ _FIELD_HELP_METADATA: Dict[str, Dict[str, Any]] = {
         "docs": _DOC_FULL_GUIDE_NOTIFICATION,
         "warning_codes": ["secret_value"],
     },
+    "QQBOT_APP_ID": {
+        "help_key": "settings.notification.chat_bots",
+        "examples": ["QQBOT_APP_ID=your_qqbot_app_id"],
+        "docs": _DOC_FULL_GUIDE_NOTIFICATION,
+        "warning_codes": [],
+    },
+    "QQBOT_CLIENT_SECRET": {
+        "help_key": "settings.notification.chat_bots",
+        "examples": ["QQBOT_CLIENT_SECRET=your_qqbot_client_secret"],
+        "docs": _DOC_FULL_GUIDE_NOTIFICATION,
+        "warning_codes": ["secret_value"],
+    },
+    "QQBOT_TARGET_ID": {
+        "help_key": "settings.notification.chat_bots",
+        "examples": [
+            "QQBOT_TARGET_ID=your_user_or_group_openid",
+            "QQBOT_TARGET_TYPE=c2c",
+        ],
+        "docs": _DOC_FULL_GUIDE_NOTIFICATION,
+        "warning_codes": [],
+    },
+    "QQBOT_TARGET_TYPE": {
+        "help_key": "settings.notification.chat_bots",
+        "examples": [
+            "QQBOT_TARGET_TYPE=c2c",
+            "QQBOT_TARGET_TYPE=group",
+        ],
+        "docs": _DOC_FULL_GUIDE_NOTIFICATION,
+        "warning_codes": [],
+    },
     "CUSTOM_WEBHOOK_BEARER_TOKEN": {
         "help_key": "settings.notification.CUSTOM_WEBHOOK_URLS",
         "examples": [
@@ -5425,6 +5517,7 @@ def _infer_category(key: str) -> str:
         "NTFY",
         "GOTIFY",
         "PUSHPLUS",
+        "QQBOT",
         "SERVERCHAN",
         "DINGTALK",
         "DISCORD",

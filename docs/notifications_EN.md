@@ -17,6 +17,7 @@ This document specifies the P0–P7 notification baseline: supported channels, c
 | ntfy | Static config | `NTFY_URL` | `NTFY_TOKEN`, `WEBHOOK_VERIFY_SSL` | `NTFY_URL` must include the topic path, e.g., `https://ntfy.sh/my-topic` |
 | Gotify | Static config | `GOTIFY_URL`, `GOTIFY_TOKEN` | `WEBHOOK_VERIFY_SSL` | `GOTIFY_URL` is the server base URL without `/message`; token is sent via the `X-Gotify-Key` header |
 | PushPlus | Static config | `PUSHPLUS_TOKEN` | `PUSHPLUS_TOPIC` | `PUSHPLUS_TOPIC` applies only when token is set |
+| QQ Bot | Static config | `QQBOT_APP_ID`, `QQBOT_CLIENT_SECRET`, `QQBOT_TARGET_ID` | `QQBOT_TARGET_TYPE` | Official open-platform proactive messages; all three keys required, target type defaults to `c2c` and also accepts `group`; sent as chunked plain text |
 | ServerChan3 | Static config | `SERVERCHAN3_SENDKEY` | - | Mobile app push |
 | Custom Webhook | Static config | `CUSTOM_WEBHOOK_URLS` | `CUSTOM_WEBHOOK_BEARER_TOKEN`, `CUSTOM_WEBHOOK_BODY_TEMPLATE`, `WEBHOOK_VERIFY_SSL` | Comma-separated list of webhook URLs |
 | Discord | Static config | `DISCORD_WEBHOOK_URL` or `DISCORD_BOT_TOKEN` + `DISCORD_MAIN_CHANNEL_ID` | `DISCORD_INTERACTIONS_PUBLIC_KEY` | Works via either Webhook or Bot token |
@@ -163,7 +164,7 @@ CUSTOM_WEBHOOK_BODY_TEMPLATE={"title":$$title_json,"content":$$content_json}
 
 ## Notification Routing Strategy
 
-P3 introduces three route filters (comma-separated channels from `wechat,dingtalk,feishu,telegram,email,pushover,ntfy,gotify,pushplus,serverchan3,custom,discord,slack,astrbot`):
+P3 introduces three route filters (comma-separated channels from `wechat,dingtalk,feishu,telegram,email,pushover,ntfy,gotify,pushplus,qqbot,serverchan3,custom,discord,slack,astrbot`):
 
 | Route Type | Config Key | Current Producers |
 | --- | --- | --- |

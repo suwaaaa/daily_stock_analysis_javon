@@ -144,6 +144,14 @@ CHANNEL_PROFILES: Dict[str, ChannelProfile] = {
         default_mode="full_report",
         supports_link=True,
     ),
+    "qqbot": ChannelProfile(
+        channel="qqbot",
+        markdown="plain_text",
+        default_mode="plain_fallback",
+        max_text_chars=1800,
+        supports_link=True,
+        notes="QQ official bot proactive messages are sent as msg_type=0 plain text and chunked by characters.",
+    ),
     "serverchan3": ChannelProfile(
         channel="serverchan3",
         markdown="markdown",

@@ -23,6 +23,7 @@ function getChannelOptions(language: 'zh' | 'en'): Array<{ value: NotificationTe
     { value: 'ntfy', label: 'ntfy' },
     { value: 'gotify', label: 'Gotify' },
     { value: 'pushplus', label: 'PushPlus' },
+    { value: 'qqbot', label: language === 'en' ? 'QQ Bot' : 'QQ 机器人' },
     { value: 'serverchan3', label: 'ServerChan3' },
     { value: 'custom', label: language === 'en' ? 'Custom Webhook' : '自定义 Webhook' },
     { value: 'discord', label: 'Discord' },

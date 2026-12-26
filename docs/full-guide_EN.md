@@ -95,6 +95,10 @@ Go to your forked repo → `Settings` → `Secrets and variables` → `Actions` 
 | `EMAIL_SENDER_NAME` | Sender display name | Optional |
 | `STOCK_GROUP_N` / `EMAIL_GROUP_N` | Email routing groups (Issue #268): `STOCK_GROUP_N` should be a subset of `STOCK_LIST`; affects email recipients only, not analysis scope or other channels | Optional |
 | `PUSHPLUS_TOKEN` | PushPlus Token ([Get here](https://www.pushplus.plus), Chinese push service) | Optional |
+| `QQBOT_APP_ID` | QQ Bot AppID (official open platform; enabled only together with Client Secret and Target ID) | Optional |
+| `QQBOT_CLIENT_SECRET` | QQ Bot Client Secret | Optional |
+| `QQBOT_TARGET_ID` | QQ target user openid (`c2c`) or group openid (`group`) | Optional |
+| `QQBOT_TARGET_TYPE` | QQ target type: `c2c` (default, private chat) or `group` | Optional |
 | `SERVERCHAN3_SENDKEY` | ServerChan v3 Sendkey ([Get here](https://sc3.ft07.com/), mobile app push service) | Optional |
 | `ASTRBOT_URL` | AstrBot Webhook URL | Optional |
 | `ASTRBOT_TOKEN` | Optional AstrBot Bearer Token | Optional |
@@ -308,10 +312,12 @@ For the notification baseline, diagnostics, and deployment notes, see [Notificat
 | `GOTIFY_URL` | Gotify server base URL, without `/message` | Optional |
 | `GOTIFY_TOKEN` | Gotify application token sent with `X-Gotify-Key` | Optional |
 | `PUSHPLUS_TOKEN` | PushPlus Token (Chinese push service) | Optional |
+| `QQBOT_APP_ID` / `QQBOT_CLIENT_SECRET` | QQ Bot AppID and Client Secret (official open platform) | Optional |
+| `QQBOT_TARGET_ID` / `QQBOT_TARGET_TYPE` | QQ target openid; type `c2c` (default) or `group` | Optional |
 | `SERVERCHAN3_SENDKEY` | ServerChan v3 Sendkey | Optional |
 | `ASTRBOT_URL` | AstrBot Webhook URL | Optional |
 | `ASTRBOT_TOKEN` | Optional AstrBot Bearer Token | Optional |
-| `NOTIFICATION_REPORT_CHANNELS` | Report route channels, comma-separated. Allowed values: wechat,feishu,telegram,email,pushover,ntfy,gotify,pushplus,serverchan3,custom,discord,slack,astrbot | Optional |
+| `NOTIFICATION_REPORT_CHANNELS` | Report route channels, comma-separated. Allowed values: wechat,feishu,telegram,email,pushover,ntfy,gotify,pushplus,qqbot,serverchan3,custom,discord,slack,astrbot | Optional |
 | `NOTIFICATION_ALERT_CHANNELS` | Alert route channels, comma-separated. Empty keeps all configured channels | Optional |
 | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | Reserved system_error route channels, comma-separated. Empty keeps all configured channels | Optional |
 | `NOTIFICATION_DEDUP_TTL_SECONDS` | Dedup TTL in seconds. `0` disables dedup | Optional |
@@ -1106,6 +1112,18 @@ For a full illustrated troubleshooting guide, see [docs/bot/feishu-bot-config.md
 3. Get Chat ID (via @userinfobot)
 4. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
 5. (Optional) To send to Topic, set `TELEGRAM_MESSAGE_THREAD_ID` (get from Topic link)
+
+### QQ Bot
+
+1. Create or bind an official bot on the QQ Open Platform and obtain its AppID and Client Secret
+2. Obtain the target user openid (private chat) or group openid (group chat) from the bot conversation
+3. Set `QQBOT_APP_ID`, `QQBOT_CLIENT_SECRET`, and `QQBOT_TARGET_ID`; the channel is enabled only when all three are present
+4. (Optional) Set `QQBOT_TARGET_TYPE` to `c2c` (default, private chat) or `group`
+
+Notes:
+- Cloud runs (such as GitHub Actions) have no inbound message context and call the QQ Open Platform proactive message API; QQ platform proactive message quotas and rate limits apply, and rejected sends are logged as failures.
+- Messages are sent as chunked plain text (long reports include page markers) and are not rendered as Markdown.
+- You can verify the channel from the "QQ Bot" option in the Web settings notification test; `--check-notify` / notification diagnostics validate the three required keys and the target type.
 
 ### Email
 

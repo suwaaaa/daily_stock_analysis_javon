@@ -400,6 +400,8 @@ def run_doctor_diagnostics(config: Config) -> Dict[str, Any]:
         "DISCORD_BOT_TOKEN": "discord", "DISCORD_MAIN_CHANNEL_ID": "discord",
         "SLACK_WEBHOOK_URL": "slack", "SLACK_BOT_TOKEN": "slack",
         "SLACK_CHANNEL_ID": "slack", "CUSTOM_WEBHOOK_URLS": "custom_webhook",
+        "QQBOT_APP_ID": "qqbot", "QQBOT_CLIENT_SECRET": "qqbot",
+        "QQBOT_TARGET_ID": "qqbot", "QQBOT_TARGET_TYPE": "qqbot",
     }
     notify_configured_channels = [
         channel for channel in notify_configured_channels

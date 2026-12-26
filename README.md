@@ -9,7 +9,7 @@
 [![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-Ready-2088FF?logo=github-actions&logoColor=white)](https://github.com/suwaaaa/daily_stock_analysis_javon/actions)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/zhulinsen/daily_stock_analysis)
 
-> A股 / 港股 / 美股 / 日股 / 韩股 / 台股的智能分析系统：Vercel Cron 定时派发 → GitHub Actions 抓数据 + AI 分析 → 企业微信 / 飞书 / Telegram 推送，并把每日结果归档到云端只读历史页。
+> A股 / 港股 / 美股 / 日股 / 韩股 / 台股的智能分析系统：Vercel Cron 定时派发 → GitHub Actions 抓数据 + AI 分析 → QQ 机器人 / 飞书 / Telegram 推送，并把每日结果归档到云端只读历史页。
 
 简体中文 | [English](docs/README_EN.md) | [繁體中文](docs/README_CHT.md)
 
@@ -54,7 +54,7 @@
 | Web / 桌面工作台 | 手动分析、任务进度、历史报告、完整 Markdown、回测、持仓、配置管理、浅色 / 深色主题（React + Electron） |
 | Agent 策略问股 | 多轮追问，均线、缠论、波浪、趋势、量化因子、热点、事件、成长、预期等 20 种内置策略，覆盖 Web / Bot / API |
 | 智能导入与补全 | 图片、CSV/Excel、剪贴板导入；股票代码 / 名称 / 拼音 / 别名补全 |
-| 自动化与推送 | GitHub Actions、Vercel Cron、Docker、本地定时任务、FastAPI 服务；企业微信 / 飞书 / Telegram / Discord / Slack / 邮件 |
+| 自动化与推送 | GitHub Actions、Vercel Cron、Docker、本地定时任务、FastAPI 服务；QQ 机器人 / 飞书 / Telegram / Discord / Slack / 邮件 |
 
 > 字段契约、数据源优先级、交易纪律、基本面超时语义、Web/API 行为等细节见 [完整配置与部署指南](docs/full-guide.md)。
 

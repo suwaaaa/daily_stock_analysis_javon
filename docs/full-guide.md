@@ -96,6 +96,10 @@ daily_stock_analysis/
 | `EMAIL_RECEIVERS` | 收件人邮箱（多个用逗号分隔，留空则发给自己） | 可选 |
 | `EMAIL_SENDER_NAME` | 发件人显示名称（默认：daily_stock_analysis股票分析助手） | 可选 |
 | `PUSHPLUS_TOKEN` | PushPlus Token（[获取地址](https://www.pushplus.plus)，国内推送服务） | 可选 |
+| `QQBOT_APP_ID` | QQ 机器人 AppID（官方开放平台，与 Client Secret、目标 ID 同时配置才启用） | 可选 |
+| `QQBOT_CLIENT_SECRET` | QQ 机器人 Client Secret | 可选 |
+| `QQBOT_TARGET_ID` | QQ 目标用户 openid（c2c）或群 openid（group） | 可选 |
+| `QQBOT_TARGET_TYPE` | QQ 目标类型：`c2c`（默认，私聊）或 `group`（群聊） | 可选 |
 | `SERVERCHAN3_SENDKEY` | Server酱³ Sendkey（[获取地址](https://sc3.ft07.com/)，手机APP推送服务） | 可选 |
 | `ASTRBOT_URL` | AstrBot Webhook URL | 可选 |
 | `ASTRBOT_TOKEN` | AstrBot Bearer Token（可选） | 可选 |
@@ -345,10 +349,12 @@ daily_stock_analysis/
 | `GOTIFY_URL` | Gotify server base URL，不包含 `/message` | 可选 |
 | `GOTIFY_TOKEN` | Gotify application token，通过 `X-Gotify-Key` Header 发送 | 可选 |
 | `PUSHPLUS_TOKEN` | PushPlus Token（国内推送服务） | 可选 |
+| `QQBOT_APP_ID` / `QQBOT_CLIENT_SECRET` | QQ 机器人 AppID 与 Client Secret（官方开放平台） | 可选 |
+| `QQBOT_TARGET_ID` / `QQBOT_TARGET_TYPE` | QQ 目标 openid；类型 `c2c`（默认）或 `group` | 可选 |
 | `SERVERCHAN3_SENDKEY` | Server酱³ Sendkey | 可选 |
 | `ASTRBOT_URL` | AstrBot Webhook URL | 可选 |
 | `ASTRBOT_TOKEN` | AstrBot Bearer Token（可选） | 可选 |
-| `NOTIFICATION_REPORT_CHANNELS` | report 路由渠道，逗号分隔；允许值：wechat,feishu,telegram,email,pushover,ntfy,gotify,pushplus,serverchan3,custom,discord,slack,astrbot | 可选 |
+| `NOTIFICATION_REPORT_CHANNELS` | report 路由渠道，逗号分隔；允许值：wechat,feishu,telegram,email,pushover,ntfy,gotify,pushplus,qqbot,serverchan3,custom,discord,slack,astrbot | 可选 |
 | `NOTIFICATION_ALERT_CHANNELS` | alert 路由渠道，逗号分隔；留空保持全渠道 | 可选 |
 | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | system_error 预留路由渠道，逗号分隔；留空保持全渠道 | 可选 |
 | `NOTIFICATION_DEDUP_TTL_SECONDS` | 通知去重 TTL 秒数，`0` 关闭 | 可选 |
@@ -1257,6 +1263,18 @@ FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/your_hook_token
 3. 获取 Chat ID（可通过 @userinfobot）
 4. 设置 `TELEGRAM_BOT_TOKEN` 和 `TELEGRAM_CHAT_ID`
 5. (可选) 如需发送到 Topic，设置 `TELEGRAM_MESSAGE_THREAD_ID` (从 Topic 链接末尾获取)
+
+### QQ 机器人
+
+1. 在 QQ 开放平台创建或绑定官方机器人，获取 AppID 与 Client Secret
+2. 通过机器人会话获取目标用户 openid（私聊）或群 openid（群聊）
+3. 配置 `QQBOT_APP_ID`、`QQBOT_CLIENT_SECRET`、`QQBOT_TARGET_ID`，三项齐全才会启用
+4. (可选) 设置 `QQBOT_TARGET_TYPE`：`c2c` 私聊（默认）或 `group` 群聊
+
+说明：
+- 云端（GitHub Actions 等）没有入站消息上下文，只能调用 QQ 开放平台主动消息接口；受 QQ 平台主动消息额度与频率限制，若平台拒绝会记录发送失败日志。
+- 消息按纯文本分片发送（长报告会带分页标记），不会渲染 Markdown 样式。
+- 可在 Web 设置页的通知测试中选择「QQ 机器人」验证配置；`--check-notify` / 通知诊断会检查三键完整性与目标类型。
 
 ### 邮件
 

@@ -268,6 +268,7 @@ class SystemConfigService:
         "ntfy",
         "gotify",
         "pushplus",
+        "qqbot",
         "serverchan3",
         "custom",
         "discord",
@@ -305,6 +306,10 @@ class SystemConfigService:
         "GOTIFY_TOKEN": ("gotify_token", "string"),
         "PUSHPLUS_TOKEN": ("pushplus_token", "string"),
         "PUSHPLUS_TOPIC": ("pushplus_topic", "string"),
+        "QQBOT_APP_ID": ("qqbot_app_id", "string"),
+        "QQBOT_CLIENT_SECRET": ("qqbot_client_secret", "string"),
+        "QQBOT_TARGET_ID": ("qqbot_target_id", "string"),
+        "QQBOT_TARGET_TYPE": ("qqbot_target_type", "string"),
         "SERVERCHAN3_SENDKEY": ("serverchan3_sendkey", "string"),
         "CUSTOM_WEBHOOK_URLS": ("custom_webhook_urls", "csv"),
         "CUSTOM_WEBHOOK_BEARER_TOKEN": ("custom_webhook_bearer_token", "string"),
@@ -331,6 +336,7 @@ class SystemConfigService:
         "ntfy": (("NTFY_URL",),),
         "gotify": (("GOTIFY_URL", "GOTIFY_TOKEN"),),
         "pushplus": (("PUSHPLUS_TOKEN",),),
+        "qqbot": (("QQBOT_APP_ID", "QQBOT_CLIENT_SECRET", "QQBOT_TARGET_ID"),),
         "serverchan3": (("SERVERCHAN3_SENDKEY",),),
         "custom": (("CUSTOM_WEBHOOK_URLS",),),
         "discord": (("DISCORD_WEBHOOK_URL",), ("DISCORD_BOT_TOKEN", "DISCORD_MAIN_CHANNEL_ID"), ("DISCORD_BOT_TOKEN", "DISCORD_CHANNEL_ID")),
@@ -347,6 +353,7 @@ class SystemConfigService:
         "ntfy": ("NTFY_URL",),
         "gotify": ("GOTIFY_URL",),
         "pushplus": ("PUSHPLUS_TOPIC",),
+        "qqbot": ("QQBOT_TARGET_ID",),
         "serverchan3": ("SERVERCHAN3_SENDKEY",),
         "custom": ("CUSTOM_WEBHOOK_URLS",),
         "discord": ("DISCORD_WEBHOOK_URL", "DISCORD_MAIN_CHANNEL_ID", "DISCORD_CHANNEL_ID"),
@@ -3210,6 +3217,7 @@ class SystemConfigService:
             NtfySender,
             PushoverSender,
             PushplusSender,
+            QqbotSender,
             Serverchan3Sender,
             SlackSender,
             TelegramSender,
@@ -3256,6 +3264,7 @@ class SystemConfigService:
             "ntfy": lambda: NtfySender(config).send_to_ntfy(content, title=title, timeout_seconds=timeout_seconds),
             "gotify": lambda: GotifySender(config).send_to_gotify(content, title=title, timeout_seconds=timeout_seconds),
             "pushplus": lambda: PushplusSender(config).send_to_pushplus(content, title=title, timeout_seconds=timeout_seconds),
+            "qqbot": lambda: QqbotSender(config).send_to_qqbot(content, title=title, timeout_seconds=timeout_seconds),
             "serverchan3": lambda: Serverchan3Sender(config).send_to_serverchan3(content, title=title, timeout_seconds=timeout_seconds),
             "discord": lambda: DiscordSender(config).send_to_discord(titled_content, timeout_seconds=timeout_seconds),
             "slack": lambda: SlackSender(config).send_to_slack(titled_content, timeout_seconds=timeout_seconds),
@@ -4038,6 +4047,11 @@ class SystemConfigService:
             or (
                 self._has_any_config_value(effective_map, ("PUSHOVER_USER_KEY",))
                 and self._has_any_config_value(effective_map, ("PUSHOVER_API_TOKEN",))
+            )
+            or (
+                self._has_any_config_value(effective_map, ("QQBOT_APP_ID",))
+                and self._has_any_config_value(effective_map, ("QQBOT_CLIENT_SECRET",))
+                and self._has_any_config_value(effective_map, ("QQBOT_TARGET_ID",))
             )
             or self._has_any_config_value(effective_map, ("SLACK_WEBHOOK_URL",))
             or (
