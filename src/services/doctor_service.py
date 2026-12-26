@@ -70,6 +70,8 @@ _NOTIFICATION_NON_SIGNAL_KEYS = frozenset({
     "FEISHU_DOMAIN",
     "FEISHU_RECEIVE_ID_TYPE",
     "EMAIL_SENDER_NAME",
+    # Routing selector with a non-empty default; it does not enable a channel.
+    "QQBOT_TARGET_TYPE",
     # Discord interactions are an inbound verification setting, not a
     # notification delivery route.
     "DISCORD_INTERACTIONS_PUBLIC_KEY",
