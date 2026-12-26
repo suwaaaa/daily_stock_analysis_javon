@@ -1280,6 +1280,12 @@ class Config:
     pushplus_token: Optional[str] = None  # PushPlus Token
     pushplus_topic: Optional[str] = None  # PushPlus 群组编码（一对多推送）
 
+    # QQ 机器人（官方开放平台主动消息）配置
+    qqbot_app_id: Optional[str] = None  # 机器人 AppID
+    qqbot_client_secret: Optional[str] = None  # 机器人 ClientSecret
+    qqbot_target_id: Optional[str] = None  # 目标用户 openid 或群 openid
+    qqbot_target_type: str = "c2c"  # c2c（私聊）或 group（群聊）
+
     # Server酱3 推送配置
     serverchan3_sendkey: Optional[str] = None  # Server酱3 SendKey
 
@@ -2229,6 +2235,10 @@ class Config:
             gotify_token=os.getenv('GOTIFY_TOKEN'),
             pushplus_token=os.getenv('PUSHPLUS_TOKEN'),
             pushplus_topic=os.getenv('PUSHPLUS_TOPIC'),
+            qqbot_app_id=os.getenv('QQBOT_APP_ID'),
+            qqbot_client_secret=os.getenv('QQBOT_CLIENT_SECRET'),
+            qqbot_target_id=os.getenv('QQBOT_TARGET_ID'),
+            qqbot_target_type=(os.getenv('QQBOT_TARGET_TYPE') or 'c2c').strip().lower(),
             serverchan3_sendkey=os.getenv('SERVERCHAN3_SENDKEY'),
             custom_webhook_urls=[u.strip() for u in os.getenv('CUSTOM_WEBHOOK_URLS', '').split(',') if u.strip()],
             custom_webhook_bearer_token=os.getenv('CUSTOM_WEBHOOK_BEARER_TOKEN'),
@@ -3765,6 +3775,11 @@ class Config:
                 and _has_gotify_base_url(self.gotify_url)
             )
             or self.pushplus_token
+            or (
+                (self.qqbot_app_id or "").strip()
+                and (self.qqbot_client_secret or "").strip()
+                and (self.qqbot_target_id or "").strip()
+            )
             or self.serverchan3_sendkey
             or self.custom_webhook_urls
             or self.astrbot_url
@@ -3797,6 +3812,25 @@ class Config:
                 severity="error",
                 message="邮件通知配置不完整：EMAIL_SENDER 和 EMAIL_PASSWORD 必须同时配置。",
                 field="EMAIL_PASSWORD" if has_email_sender else "EMAIL_SENDER",
+            ))
+
+        qqbot_present = {
+            "QQBOT_APP_ID": bool((self.qqbot_app_id or "").strip()),
+            "QQBOT_CLIENT_SECRET": bool((self.qqbot_client_secret or "").strip()),
+            "QQBOT_TARGET_ID": bool((self.qqbot_target_id or "").strip()),
+        }
+        if any(qqbot_present.values()) and not all(qqbot_present.values()):
+            missing_field = next(field for field, present in qqbot_present.items() if not present)
+            issues.append(ConfigIssue(
+                severity="error",
+                message="QQ 机器人通知配置不完整：QQBOT_APP_ID、QQBOT_CLIENT_SECRET 和 QQBOT_TARGET_ID 必须同时配置。",
+                field=missing_field,
+            ))
+        if (self.qqbot_target_type or "").strip().lower() not in ("c2c", "group"):
+            issues.append(ConfigIssue(
+                severity="error",
+                message="QQBOT_TARGET_TYPE 仅支持 c2c（私聊）或 group（群聊），默认 c2c。",
+                field="QQBOT_TARGET_TYPE",
             ))
 
         def _warn_if_webhook_url_invalid(field: str, value: Optional[str]) -> None:

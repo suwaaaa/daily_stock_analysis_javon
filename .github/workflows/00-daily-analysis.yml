@@ -393,7 +393,13 @@ jobs:
           # 方式六：PushPlus ⬅️ 新增！
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
           PUSHPLUS_TOPIC: ${{ vars.PUSHPLUS_TOPIC || secrets.PUSHPLUS_TOPIC }}
-          
+
+          # QQ 机器人（官方开放平台主动消息）
+          QQBOT_APP_ID: ${{ secrets.QQBOT_APP_ID }}
+          QQBOT_CLIENT_SECRET: ${{ secrets.QQBOT_CLIENT_SECRET }}
+          QQBOT_TARGET_ID: ${{ secrets.QQBOT_TARGET_ID }}
+          QQBOT_TARGET_TYPE: ${{ vars.QQBOT_TARGET_TYPE || secrets.QQBOT_TARGET_TYPE || 'c2c' }}
+
           # 方式七：自定义 Webhook（钉钉、Bark、自建服务等）
           CUSTOM_WEBHOOK_URLS: ${{ secrets.CUSTOM_WEBHOOK_URLS }}
           CUSTOM_WEBHOOK_BEARER_TOKEN: ${{ secrets.CUSTOM_WEBHOOK_BEARER_TOKEN }}
@@ -555,6 +561,7 @@ jobs:
           echo ""
           echo "【通知渠道】"
           echo "  PushPlus: $([ -n "$PUSHPLUS_TOKEN" ] && echo '✅ 已配置' || echo '⚪ 未配置')"
+          echo "  QQ机器人: $([ -n "$QQBOT_APP_ID" ] && [ -n "$QQBOT_CLIENT_SECRET" ] && [ -n "$QQBOT_TARGET_ID" ] && echo '✅ 已配置' || echo '⚪ 未配置')"
           echo "  ntfy: $([ -n "$NTFY_URL" ] && echo '✅ 已配置' || echo '⚪ 未配置')"
           echo "  Gotify: $([ -n "$GOTIFY_URL" ] && [ -n "$GOTIFY_TOKEN" ] && echo '✅ 已配置' || echo '⚪ 未配置')"
           echo "  企业微信: $([ -n "$WECHAT_WEBHOOK_URL" ] && echo '✅ 已配置' || echo '⚪ 未配置')"

@@ -79,6 +79,7 @@ from src.notification_sender import (
     NtfySender,
     PushoverSender,
     PushplusSender,
+    QqbotSender,
     Serverchan3Sender,
     SlackSender,
     TelegramSender,
@@ -193,6 +194,7 @@ class NotificationChannel(Enum):
     NTFY = "ntfy"          # ntfy
     GOTIFY = "gotify"      # Gotify
     PUSHPLUS = "pushplus"  # PushPlus（国内推送服务）
+    QQBOT = "qqbot"        # QQ 机器人（官方开放平台主动消息）
     SERVERCHAN3 = "serverchan3"  # Server酱3（手机APP推送服务）
     CUSTOM = "custom"      # 自定义 Webhook
     DISCORD = "discord"    # Discord 机器人 (Bot)
@@ -244,6 +246,7 @@ class ChannelDetector:
             NotificationChannel.NTFY: "ntfy",
             NotificationChannel.GOTIFY: "Gotify",
             NotificationChannel.PUSHPLUS: "PushPlus",
+            NotificationChannel.QQBOT: "QQ机器人",
             NotificationChannel.SERVERCHAN3: "Server酱3",
             NotificationChannel.CUSTOM: "自定义Webhook",
             NotificationChannel.DISCORD: "Discord机器人",
@@ -265,6 +268,7 @@ class NotificationService(
     NtfySender,
     PushoverSender,
     PushplusSender,
+    QqbotSender,
     Serverchan3Sender,
     SlackSender,
     TelegramSender,
@@ -322,6 +326,7 @@ class NotificationService(
         NtfySender.__init__(self, config)
         PushoverSender.__init__(self, config)
         PushplusSender.__init__(self, config)
+        QqbotSender.__init__(self, config)
         Serverchan3Sender.__init__(self, config)
         SlackSender.__init__(self, config)
         TelegramSender.__init__(self, config)
@@ -535,6 +540,9 @@ class NotificationService(
 
         if getattr(config, "pushplus_token", None):
             channels.append(NotificationChannel.PUSHPLUS)
+
+        if QqbotSender.is_static_configured(config):
+            channels.append(NotificationChannel.QQBOT)
 
         if getattr(config, "serverchan3_sendkey", None):
             channels.append(NotificationChannel.SERVERCHAN3)
@@ -2774,6 +2782,8 @@ class NotificationService(
             return self.send_to_gotify(sanitized_content)
         if channel == NotificationChannel.PUSHPLUS:
             return self.send_to_pushplus(sanitized_content)
+        if channel == NotificationChannel.QQBOT:
+            return self.send_to_qqbot(sanitized_content)
         if channel == NotificationChannel.SERVERCHAN3:
             return self.send_to_serverchan3(sanitized_content)
         if channel == NotificationChannel.CUSTOM:

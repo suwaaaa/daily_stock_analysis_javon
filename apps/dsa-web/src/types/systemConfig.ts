@@ -289,6 +289,7 @@ export type NotificationTestChannel =
   | 'ntfy'
   | 'gotify'
   | 'pushplus'
+  | 'qqbot'
   | 'serverchan3'
   | 'custom'
   | 'discord'

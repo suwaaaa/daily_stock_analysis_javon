@@ -70,6 +70,8 @@ _NOTIFICATION_NON_SIGNAL_KEYS = frozenset({
     "FEISHU_DOMAIN",
     "FEISHU_RECEIVE_ID_TYPE",
     "EMAIL_SENDER_NAME",
+    # Routing selector with a non-empty default; it does not enable a channel.
+    "QQBOT_TARGET_TYPE",
     # Discord interactions are an inbound verification setting, not a
     # notification delivery route.
     "DISCORD_INTERACTIONS_PUBLIC_KEY",
@@ -400,6 +402,8 @@ def run_doctor_diagnostics(config: Config) -> Dict[str, Any]:
         "DISCORD_BOT_TOKEN": "discord", "DISCORD_MAIN_CHANNEL_ID": "discord",
         "SLACK_WEBHOOK_URL": "slack", "SLACK_BOT_TOKEN": "slack",
         "SLACK_CHANNEL_ID": "slack", "CUSTOM_WEBHOOK_URLS": "custom_webhook",
+        "QQBOT_APP_ID": "qqbot", "QQBOT_CLIENT_SECRET": "qqbot",
+        "QQBOT_TARGET_ID": "qqbot", "QQBOT_TARGET_TYPE": "qqbot",
     }
     notify_configured_channels = [
         channel for channel in notify_configured_channels

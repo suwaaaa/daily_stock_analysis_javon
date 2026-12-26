@@ -144,6 +144,13 @@ CHANNEL_SPECS: Tuple[NotificationChannelSpec, ...] = (
         advanced_keys=("PUSHPLUS_TOPIC",),
     ),
     NotificationChannelSpec(
+        channel=NotificationChannel.QQBOT.value,
+        display_name=ChannelDetector.get_channel_name(NotificationChannel.QQBOT),
+        kind="configured",
+        minimal_keys=("QQBOT_APP_ID", "QQBOT_CLIENT_SECRET", "QQBOT_TARGET_ID"),
+        advanced_keys=("QQBOT_TARGET_TYPE",),
+    ),
+    NotificationChannelSpec(
         channel=NotificationChannel.SERVERCHAN3.value,
         display_name=ChannelDetector.get_channel_name(NotificationChannel.SERVERCHAN3),
         kind="configured",
@@ -421,6 +428,35 @@ def run_notification_diagnostics(config: Config) -> NotificationDiagnosticResult
         warnings=warnings,
         severity="warning" if _has(config, "slack_webhook_url") else "error",
     )
+
+    qqbot_keys = (
+        ("qqbot_app_id", "QQBOT_APP_ID"),
+        ("qqbot_client_secret", "QQBOT_CLIENT_SECRET"),
+        ("qqbot_target_id", "QQBOT_TARGET_ID"),
+    )
+    qqbot_present = [(attr, key) for attr, key in qqbot_keys if _has(config, attr)]
+    if 0 < len(qqbot_present) < len(qqbot_keys):
+        missing_key = next(
+            key for attr, key in qqbot_keys if not _has(config, attr)
+        )
+        provided = "、".join(key for _, key in qqbot_present)
+        errors.append(
+            _issue(
+                "error",
+                "partial_channel_config",
+                f"QQ 机器人已配置 {provided}，但缺少 {missing_key}，该渠道不会启用。",
+                key=missing_key,
+            )
+        )
+    if qqbot_present and (getattr(config, "qqbot_target_type", "c2c") or "").strip().lower() not in ("c2c", "group"):
+        errors.append(
+            _issue(
+                "error",
+                "invalid_qqbot_target_type",
+                "QQBOT_TARGET_TYPE 仅支持 c2c（私聊）或 group（群聊）。",
+                key="QQBOT_TARGET_TYPE",
+            )
+        )
 
     if (_has(config, "feishu_webhook_secret") or _has(config, "feishu_webhook_keyword")) and not _has(config, "feishu_webhook_url"):
         warnings.append(

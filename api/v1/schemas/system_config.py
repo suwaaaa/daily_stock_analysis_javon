@@ -20,6 +20,7 @@ NotificationTestChannel = Literal[
     "ntfy",
     "gotify",
     "pushplus",
+    "qqbot",
     "serverchan3",
     "custom",
     "discord",

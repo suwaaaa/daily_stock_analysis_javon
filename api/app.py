@@ -196,9 +196,9 @@ _STOCK_INDEX_HEADERS = {
     "Cache-Control": "no-cache",
 }
 
-def _note_page_view(path: str) -> None:
+def _note_page_view(path: Optional[str]) -> None:
     """Count one HTML page open; never let a counter failure break the page."""
-    if not analytics_enabled():
+    if not path or not analytics_enabled():
         return
     try:
         record_page_view(path)
@@ -501,7 +501,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         @app.get("/", include_in_schema=False)
         async def root(request: Request):
             """根路由 - 返回前端页面"""
-            await run_in_threadpool(_note_page_view, request.url.path)
+            await run_in_threadpool(_note_page_view, request.url.path if request is not None else None)
             return _frontend_index_response(static_dir)
     else:
         _FRONTEND_NOT_BUILT_HTML = """<!DOCTYPE html>
@@ -674,14 +674,14 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             file_path = _resolve_asset_path(static_dir, full_path) if full_path else None
             if file_path is not None and file_path.is_file():
                 if file_path == (static_dir / "index.html").resolve():
-                    await run_in_threadpool(_note_page_view, request.url.path)
+                    await run_in_threadpool(_note_page_view, request.url.path if request is not None else None)
                     return _frontend_index_response(static_dir)
                 # Issue #520: Explicitly resolve MIME type to avoid
                 # browsers rejecting JS modules served as text/plain.
                 content_type = _frontend_asset_media_type(str(file_path))
                 return FileResponse(file_path, media_type=content_type)
 
-            await run_in_threadpool(_note_page_view, request.url.path)
+            await run_in_threadpool(_note_page_view, request.url.path if request is not None else None)
             return _frontend_index_response(static_dir)
     
     return app
