@@ -121,3 +121,17 @@ python scripts/check_ai_assets.py
 - `影响面`（是否涉及配置/环境变量、API/CLI、UI/Web/Desktop、报告/通知、CI/Docker）
 - `验证情况与未验证项`
 - `不可逆变更`（仅在存在持久化/配置迁移/外部状态写入时展开恢复路径；否则写“无”）
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `suwaaaa/daily_stock_analysis_javon` (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role triage vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), plus the Wayfinder ticket labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+`multi-context` — a root `GLOSSARY-MAP.md` points to each subproject's `GLOSSARY.md` (created lazily). See `docs/agents/domain.md`.
