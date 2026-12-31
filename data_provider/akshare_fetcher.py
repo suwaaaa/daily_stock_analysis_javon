@@ -65,6 +65,7 @@ SINA_REALTIME_ENDPOINT = "hq.sinajs.cn/list"
 TENCENT_REALTIME_ENDPOINT = "qt.gtimg.cn/q"
 _AKSHARE_HISTORY_CALL_TIMEOUT = 30.0
 _AKSHARE_MARKET_STATS_CALL_TIMEOUT = 30.0
+_AKSHARE_MARKET_DATA_CALL_TIMEOUT = 20.0
 _AKSHARE_TIMEOUT_PROCESS_JOIN_GRACE = 1.0
 _AKSHARE_TIMEOUT_PROCESS_START_METHOD = "spawn"
 
@@ -431,6 +432,7 @@ class AkshareFetcher(BaseFetcher):
         self._last_request_time: Optional[float] = None
         self._history_call_timeout = _AKSHARE_HISTORY_CALL_TIMEOUT
         self._market_stats_call_timeout = _AKSHARE_MARKET_STATS_CALL_TIMEOUT
+        self._market_data_call_timeout = _AKSHARE_MARKET_DATA_CALL_TIMEOUT
         # 东财补丁开启才执行打补丁操作
         if get_config().enable_eastmoney_patch:
             eastmoney_patch()
@@ -2008,7 +2010,11 @@ class AkshareFetcher(BaseFetcher):
             self._enforce_rate_limit()
 
             # 使用 akshare 获取指数行情（新浪财经接口）
-            df = ak.stock_zh_index_spot_sina()
+            df = _akshare_call_with_timeout(
+                ak.stock_zh_index_spot_sina,
+                timeout=self._market_data_call_timeout,
+                call_name="ak.stock_zh_index_spot_sina",
+            )
 
             results = []
             if df is not None and not df.empty:
@@ -2274,7 +2280,11 @@ class AkshareFetcher(BaseFetcher):
             self._enforce_rate_limit()
 
             logger.info("[API Call] ak.stock_board_industry_name_em() fetching sector rankings...")
-            df = ak.stock_board_industry_name_em()
+            df = _akshare_call_with_timeout(
+                ak.stock_board_industry_name_em,
+                timeout=self._market_data_call_timeout,
+                call_name="ak.stock_board_industry_name_em",
+            )
             if df is not None and not df.empty:
                 change_col = '涨跌幅'
                 name = '板块名称'
@@ -2289,7 +2299,12 @@ class AkshareFetcher(BaseFetcher):
             self._enforce_rate_limit()
 
             logger.info("[API Call] ak.stock_sector_spot() fetching sector rankings (Sina)...")
-            df = ak.stock_sector_spot(indicator='行业')
+            df = _akshare_call_with_timeout(
+                ak.stock_sector_spot,
+                timeout=self._market_data_call_timeout,
+                call_name="ak.stock_sector_spot",
+                indicator='行业',
+            )
             if df is None or df.empty:
                 return None
             change_col = '涨跌幅'
@@ -2309,7 +2324,11 @@ class AkshareFetcher(BaseFetcher):
             self._enforce_rate_limit()
 
             logger.info("[API Call] ak.stock_board_concept_name_em() fetching concept rankings...")
-            df = ak.stock_board_concept_name_em()
+            df = _akshare_call_with_timeout(
+                ak.stock_board_concept_name_em,
+                timeout=self._market_data_call_timeout,
+                call_name="ak.stock_board_concept_name_em",
+            )
             if df is None or df.empty:
                 return None
 
@@ -2365,7 +2384,11 @@ class AkshareFetcher(BaseFetcher):
         self._enforce_rate_limit()
 
         logger.info("[API Call] ak.stock_hot_rank_em() fetching Eastmoney hot stocks...")
-        df = ak.stock_hot_rank_em()
+        df = _akshare_call_with_timeout(
+            ak.stock_hot_rank_em,
+            timeout=self._market_data_call_timeout,
+            call_name="ak.stock_hot_rank_em",
+        )
         if df is None or df.empty:
             return None
 
@@ -2387,7 +2410,11 @@ class AkshareFetcher(BaseFetcher):
         self._enforce_rate_limit()
 
         logger.info("[API Call] ak.stock_hot_up_em() fetching Eastmoney hot-up stocks...")
-        df = ak.stock_hot_up_em()
+        df = _akshare_call_with_timeout(
+            ak.stock_hot_up_em,
+            timeout=self._market_data_call_timeout,
+            call_name="ak.stock_hot_up_em",
+        )
         if df is None or df.empty:
             return None
 
@@ -2417,7 +2444,12 @@ class AkshareFetcher(BaseFetcher):
         self._enforce_rate_limit()
 
         logger.info("[API Call] ak.stock_hot_follow_xq() fetching Xueqiu hot-follow stocks...")
-        df = ak.stock_hot_follow_xq(symbol='最热门')
+        df = _akshare_call_with_timeout(
+            ak.stock_hot_follow_xq,
+            timeout=self._market_data_call_timeout,
+            call_name="ak.stock_hot_follow_xq",
+            symbol='最热门',
+        )
         if df is None or df.empty:
             return None
 
@@ -2447,7 +2479,12 @@ class AkshareFetcher(BaseFetcher):
             self._enforce_rate_limit()
 
             logger.info("[API Call] ak.stock_zt_pool_em(date=%s) fetching limit-up pool...", query_date)
-            df = ak.stock_zt_pool_em(date=query_date)
+            df = _akshare_call_with_timeout(
+                ak.stock_zt_pool_em,
+                timeout=self._market_data_call_timeout,
+                call_name="ak.stock_zt_pool_em",
+                date=query_date,
+            )
             if df is None or df.empty:
                 return None
 
