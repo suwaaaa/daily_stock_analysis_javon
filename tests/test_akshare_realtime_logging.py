@@ -335,6 +335,10 @@ def test_limit_up_pool_zero_pads_first_seal_times_before_sorting(monkeypatch, ak
     )
     fake_akshare = SimpleNamespace(stock_zt_pool_em=lambda date: df)
     monkeypatch.setitem(sys.modules, "akshare", fake_akshare)
+    monkeypatch.setattr(
+        "data_provider.akshare_fetcher._akshare_call_with_timeout",
+        lambda func, *args, **kwargs: func(*args, **{k: v for k, v in kwargs.items() if k not in ("timeout", "call_name")}),
+    )
 
     result = akshare_fetcher.get_limit_up_pool(date="20260511", n=3)
 
